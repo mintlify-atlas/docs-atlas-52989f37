@@ -1,0 +1,88 @@
+---
+title: "Pretrained DeepFilterNet model overview"
+description: "Compare the three pretrained DeepFilterNet models — original, embedded-optimized, and perceptually motivated — and learn how to select and download them."
+---
+
+DeepFilterNet ships three pretrained models, each targeting 48kHz full-band speech enhancement. DeepFilterNet is the original balanced model presented at ICASSP 2022. DeepFilterNet2 reduces computational complexity for real-time use on embedded devices. DeepFilterNet3 is the current default, applying perceptually motivated design to deliver the highest speech quality among the three. All three models operate on 48kHz audio and share the same Python and CLI interfaces, so switching between them requires only a single argument change.
+
+<Tip>
+  Use DeepFilterNet3 for the best perceptual speech quality. It is the default and requires no extra configuration.
+</Tip>
+
+## Available models
+
+| Model | Default | ONNX available | Description | Paper |
+|---|---|---|---|---|
+| DeepFilterNet | No | No | Original balanced model presented at ICASSP 2022. Two-stage ERB + deep filtering architecture. | [arXiv 2110.05588](https://arxiv.org/abs/2110.05588) |
+| DeepFilterNet2 | No | Yes | Reduced-complexity architecture optimised for real-time inference on embedded devices. Presented at IWAENC 2022. | [arXiv 2205.05474](https://arxiv.org/abs/2205.05474) |
+| DeepFilterNet3 | **Yes** | Yes | Perceptually motivated design using multi-frame filtering. Highest quality output. Presented at INTERSPEECH 2023. | [arXiv 2305.08227](https://arxiv.org/abs/2305.08227) |
+
+<CardGroup cols={3}>
+  <Card title="DeepFilterNet" icon="microchip" href="/models/deepfilternet">
+    The original two-stage speech enhancement model. Balanced quality and complexity.
+  </Card>
+  <Card title="DeepFilterNet2" icon="bolt" href="/models/deepfilternet2">
+    Optimised for embedded devices with ONNX export support and a low-latency variant.
+  </Card>
+  <Card title="DeepFilterNet3" icon="star" href="/models/deepfilternet3">
+    The default model. Perceptually motivated with multi-frame filtering for maximum quality.
+  </Card>
+</CardGroup>
+
+## Selecting a model
+
+By default, `init_df()` and the `deepFilter` CLI command load DeepFilterNet3. Pass the model name as a string to select a different model.
+
+**Python**
+
+```python
+from df import enhance, init_df
+
+# Load the default model (DeepFilterNet3)
+model, df_state, _ = init_df()
+
+# Load a specific model by name
+model, df_state, _ = init_df(model_base_dir="DeepFilterNet2")
+
+enhanced_audio = enhance(model, df_state, noisy_audio)
+```
+
+**CLI**
+
+```bash
+# Use the default model (DeepFilterNet3)
+deepFilter path/to/noisy_audio.wav
+
+# Select a specific model with the -m flag
+deepFilter -m DeepFilterNet path/to/noisy_audio.wav
+deepFilter -m DeepFilterNet2 path/to/noisy_audio.wav
+```
+
+## ONNX models
+
+The `models/` directory contains ONNX variants for DeepFilterNet2 and DeepFilterNet3. These enable deployment without a PyTorch runtime, which is useful for production inference servers, mobile targets, or any environment where PyTorch is unavailable.
+
+| File | Description |
+|---|---|
+| `DeepFilterNet2_onnx.tar.gz` | DeepFilterNet2 in ONNX format |
+| `DeepFilterNet2_onnx_ll.tar.gz` | DeepFilterNet2 ONNX, low-latency variant |
+| `DeepFilterNet3_onnx.tar.gz` | DeepFilterNet3 in ONNX format |
+| `DeepFilterNet3_ll_onnx.tar.gz` | DeepFilterNet3 ONNX, low-latency variant |
+
+<Note>
+  The low-latency (`_ll`) variants reduce algorithmic delay at the cost of a small reduction in quality. Use them when end-to-end latency is a hard constraint.
+</Note>
+
+## Automatic download
+
+Pretrained model weights are downloaded automatically on first use. When you call `init_df()` with a pretrained model name, the framework checks the local cache directory. If the weights are not present, `maybe_download_model()` fetches the corresponding `.zip` archive from the GitHub releases page and extracts it into the cache.
+
+```python
+from df.enhance import maybe_download_model
+
+# Explicitly download a model and get its local path
+model_dir = maybe_download_model("DeepFilterNet3")
+print(model_dir)  # e.g. ~/.cache/DeepFilterNet/DeepFilterNet3
+```
+
+Subsequent calls reuse the cached weights without making a network request. The cache directory is determined by `get_cache_dir()`, which respects standard platform conventions.

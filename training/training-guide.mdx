@@ -1,0 +1,144 @@
+---
+title: "Train a DeepFilterNet speech enhancement model"
+description: "Run the DeepFilterNet training loop with a dataset config and data directory, using automatic checkpointing, logging, and config management."
+---
+
+The training entry point is `DeepFilterNet/df/train.py`. It handles the full training lifecycle: loading or initializing a model from a checkpoint, setting up the data pipeline from HDF5 datasets, writing tensorboard summaries and audio samples, and saving checkpoints after each epoch. All training state—logs, checkpoints, audio samples, and the active `config.ini`—is written to a single base directory that you specify at launch. If no configuration file exists in that directory, the script creates one with sensible defaults automatically.
+
+<Note>
+If `config.ini` is not present in `base_dir` when training starts, the script creates one with default values. To use a custom configuration, copy the pretrained model config from `DeepFilterNet/pretrained_models/DeepFilterNet/config.ini` into your `base_dir` and edit it before launching training.
+</Note>
+
+## Training command
+
+```
+python df/train.py [OPTIONS] data_config_file data_dir base_dir
+```
+
+### Positional arguments
+
+| Argument | Description |
+|---|---|
+| `data_config_file` | Path to the dataset configuration JSON (e.g. `dataset.cfg`) |
+| `data_dir` | Directory containing all `.hdf5` dataset files |
+| `base_dir` | Directory where logs, summaries, checkpoints, and `config.ini` are stored. Created automatically if it does not exist. |
+
+### Optional flags
+
+| Flag | Default | Description |
+|---|---|---|
+| `--host-batchsize-config` / `-b` | `None` | Path to a host-specific batch size config. Overrides `BATCH_SIZE` in `config.ini` based on the current hostname and model. Useful when sharing a config across machines with different GPU memory. |
+| `--no-resume` | — | Start training from scratch instead of resuming from the latest checkpoint. By default, training resumes automatically. |
+| `--log-level` | `info` | Logger verbosity. One of `trace`, `debug`, `info`, `error`, or `none`. |
+| `--debug` | — | Enable debug mode. Sets log level to `debug` and enables additional checks. |
+
+### Example
+
+```bash
+python df/train.py path/to/dataset.cfg path/to/data_dir/ path/to/base_dir/
+```
+
+## Training output
+
+The script creates several subdirectories and files inside `base_dir`:
+
+| Path | Contents |
+|---|---|
+| `base_dir/train.log` | Full training log for the run |
+| `base_dir/config.ini` | Active configuration file. Created with defaults on first run, then updated with any values that were resolved from defaults. |
+| `base_dir/summaries/` | TensorBoard event files with loss curves and metrics |
+| `base_dir/checkpoints/` | Model and optimizer state saved after each epoch |
+
+Audio samples written to `summaries/` let you listen to enhanced examples at each validation step without running a separate evaluation script.
+
+## Resuming training
+
+Training resumes automatically from the latest checkpoint in `base_dir/checkpoints/` whenever you re-run the same command. The epoch counter and optimizer state are both restored, so the learning rate schedule continues from where it left off.
+
+To restart from scratch—for example after changing the model architecture in `config.ini`—pass `--no-resume`:
+
+```bash
+python df/train.py --no-resume path/to/dataset.cfg path/to/data_dir/ path/to/base_dir/
+```
+
+You can also delete the `checkpoints/` directory manually to force a fresh start while keeping your existing logs and config.
+
+## Loss functions
+
+The training objective combines several complementary loss terms defined in `DeepFilterNet/df/loss.py`:
+
+- **SpectralLoss** — Computes magnitude and complex MSE between the enhanced and clean spectrograms. A configurable gamma exponent compresses the magnitude before computing the error, which reduces the dominance of high-energy frames. An optional under-penalty term (`f_under`) adds extra weight when the predicted magnitude is lower than the clean magnitude, discouraging over-suppression.
+- **MaskLoss** — Compares the predicted ERB-domain gain mask to an ideal mask derived from the clean and noisy signals. Supported ideal mask types are Wiener gain (`wg`), Ideal Ratio Mask (`irm`), and Ideal Amplitude Mask (`iam`). The mask is compressed with gamma before computing the error.
+- **MultiResSpecLoss** — Sums spectral MSE across multiple STFT resolutions (different FFT sizes), providing loss signal at different time-frequency scales.
+- **SdrLoss / SegSdrLoss** — Scale-Invariant SDR loss in the time domain. `SegSdrLoss` computes SDR over short overlapping windows, which is more sensitive to local artifacts than global SDR.
+- **LocalSnrLoss** — Penalizes errors in the predicted local SNR estimate, which guides the model's gating between mask-based and deep-filtering enhancement.
+- **DfAlphaLoss** — Regularizes the deep-filtering interpolation coefficient. It penalizes over-use of deep filtering on very noisy segments (where it can introduce artifacts) while penalizing under-use on clean segments.
+
+The combination of active loss terms and their weights is configured in `config.ini`.
+
+## Learning rate scheduling
+
+The learning rate follows a cosine annealing schedule implemented in `DeepFilterNet/df/lr.py`. The scheduler supports:
+
+- **Linear warmup** — Ramps the learning rate from a small initial value to the base learning rate over a configurable number of warmup epochs or steps.
+- **Cosine decay** — Decays from the base learning rate to a final value following a cosine curve over the remaining training epochs.
+- **Cyclic restarts** — Optionally runs multiple cosine cycles with a configurable cycle length multiplier (`cycle_mul`) and per-cycle decay factor (`cycle_decay`).
+
+The scheduler parameters are set in `config.ini` under the `[train]` section.
+
+## End-to-end workflow
+
+<Steps>
+  <Step title="Prepare HDF5 datasets">
+    Convert your speech, noise, and RIR audio files into HDF5 format using `prepare_data.py`. See [Prepare datasets](/training/dataset-preparation) for the full procedure. Place all generated `.hdf5` files in a single data directory.
+  </Step>
+  <Step title="Write the dataset configuration">
+    Create a `dataset.cfg` JSON file that lists every HDF5 file for each split. At minimum include entries for `train`, `valid`, and `test`, each referencing speech, noise, and RIR datasets:
+
+    ```json
+    {
+      "train": [
+        ["TRAIN_SET_SPEECH.hdf5", 1.0],
+        ["TRAIN_SET_NOISE.hdf5", 1.0],
+        ["TRAIN_SET_RIR.hdf5", 1.0]
+      ],
+      "valid": [
+        ["VALID_SET_SPEECH.hdf5", 1.0],
+        ["VALID_SET_NOISE.hdf5", 1.0],
+        ["VALID_SET_RIR.hdf5", 1.0]
+      ],
+      "test": [
+        ["TEST_SET_SPEECH.hdf5", 1.0],
+        ["TEST_SET_NOISE.hdf5", 1.0],
+        ["TEST_SET_RIR.hdf5", 1.0]
+      ]
+    }
+    ```
+  </Step>
+  <Step title="(Optional) Place a config.ini in base_dir">
+    Copy the pretrained model config as a starting point and edit the parameters you want to change before starting training:
+
+    ```bash
+    mkdir -p path/to/base_dir
+    cp DeepFilterNet/pretrained_models/DeepFilterNet/config.ini path/to/base_dir/config.ini
+    ```
+
+    If you skip this step, a default `config.ini` is created automatically on first launch.
+  </Step>
+  <Step title="Start training">
+    Launch the training script with the three required positional arguments:
+
+    ```bash
+    python df/train.py path/to/dataset.cfg path/to/data_dir/ path/to/base_dir/
+    ```
+
+    Training logs appear in `base_dir/train.log` and TensorBoard summaries in `base_dir/summaries/`. Checkpoints are saved to `base_dir/checkpoints/` after each epoch.
+  </Step>
+  <Step title="Resume or monitor">
+    Re-run the same command at any time to resume from the latest checkpoint. Monitor training with TensorBoard:
+
+    ```bash
+    tensorboard --logdir path/to/base_dir/summaries/
+    ```
+  </Step>
+</Steps>

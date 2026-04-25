@@ -1,0 +1,139 @@
+---
+title: "Real-time noise suppression with LADSPA and PipeWire"
+description: "Install the DeepFilterNet LADSPA plugin and configure a PipeWire filter-chain source or sink for real-time neural microphone noise suppression."
+---
+
+The DeepFilterNet LADSPA plugin brings real-time neural noise suppression to any Linux audio stack that supports LADSPA hosts. Paired with PipeWire's filter-chain module, it creates a virtual microphone or virtual output device that transparently denoises audio as it flows through — no manual processing step required. The plugin runs the DeepFilterNet model with no lookahead, giving a minimum processing latency of 20 ms (from the STFT window), plus any additional latency introduced by PipeWire itself.
+
+<Tip>
+The virtual microphone created by the PipeWire filter-chain source works with any application that selects an audio input device — including Zoom, Discord, and other VoIP tools. Select the "DeepFilter Noise Canceling Source" device in your app's audio settings.
+</Tip>
+
+## Installation
+
+<Steps>
+  <Step title="Download a pre-built release">
+    Download a release build from the [GitHub releases page](https://github.com/Rikorose/DeepFilterNet/releases/). Look for an asset named `libdeep_filter_ladspa` for your platform.
+  </Step>
+  <Step title="Place the plugin where LADSPA can find it">
+    Install the shared library to a standard LADSPA path or your home directory:
+
+    ```bash
+    # System-wide (requires root)
+    sudo cp libdeep_filter_ladspa.so /usr/lib/ladspa/libdeep_filter_ladspa.so
+
+    # Local install (no root required)
+    mkdir -p ~/.ladspa
+    cp libdeep_filter_ladspa.so ~/.ladspa/libdeep_filter_ladspa.so
+    ```
+  </Step>
+</Steps>
+
+### Build from source
+
+If no pre-built binary is available for your platform, build the plugin yourself using Cargo:
+
+```bash
+cargo build --release -p deep-filter-ladspa
+ls target/release/libdeep_filter_ladspa*
+```
+
+The compiled `.so` file appears in `target/release/`. Copy it to `/usr/lib/ladspa/` or `~/.ladspa/` as shown above.
+
+## PipeWire virtual microphone (source)
+
+The filter-chain source mode creates a new audio input device in PipeWire. Applications that capture from this device receive the denoised signal of your real microphone.
+
+<Steps>
+  <Step title="Copy the configuration file">
+    Copy `filter-chain-configs/deepfilter-mono-source.conf` from the repository to a PipeWire configuration directory:
+
+    ```bash
+    # System-wide
+    sudo cp deepfilter-mono-source.conf /etc/pipewire/filter-chain.conf.d/
+
+    # Or locally
+    mkdir -p ~/.config/pipewire/filter-chain.conf.d/
+    cp deepfilter-mono-source.conf ~/.config/pipewire/filter-chain.conf.d/
+    ```
+  </Step>
+  <Step title="Adjust the plugin path in the config file">
+    Open the config file and update the `plugin` path on line 35 to match where you installed `libdeep_filter_ladspa.so`. If you used a home directory path, use the absolute path — do not use `~` or `$HOME`:
+
+    ```
+    plugin = /home/yourname/.ladspa/libdeep_filter_ladspa.so
+    ```
+  </Step>
+  <Step title="Optionally set an attenuation limit">
+    The `"Attenuation Limit (dB)"` control in the config file caps how much noise the model suppresses. The default of `100` dB means effectively no limit (full suppression). For lighter reduction, try smaller values:
+
+    ```
+    control = {
+        "Attenuation Limit (dB)" 18
+    }
+    ```
+  </Step>
+  <Step title="Run the filter-chain">
+    Start PipeWire with the filter-chain configuration:
+
+    ```bash
+    pipewire -c filter-chain.conf
+    ```
+  </Step>
+  <Step title="Select the virtual microphone in your app">
+    In your VoIP application, select **DeepFilter Noise Canceling Source** as the microphone input.
+  </Step>
+</Steps>
+
+The mono source configuration runs at 48 kHz (`audio.rate = 48000`) with a single `MONO` channel to match your microphone input.
+
+## PipeWire virtual output (sink)
+
+The filter-chain sink mode creates a virtual audio output device. Applications that play audio through this sink have their output denoised before it reaches your speakers or headphones. This is useful for removing noise from video streams, browser audio, or any media player.
+
+<Steps>
+  <Step title="Copy the sink configuration file">
+    ```bash
+    # System-wide
+    sudo cp deepfilter-stereo-sink.conf /etc/pipewire/filter-chain.conf.d/
+
+    # Or locally
+    cp deepfilter-stereo-sink.conf ~/.config/pipewire/filter-chain.conf.d/
+    ```
+  </Step>
+  <Step title="Adjust the plugin path">
+    Update the `plugin` path (line 38 of the config) to point to your installed `libdeep_filter_ladspa.so`, using an absolute path if installing locally.
+  </Step>
+  <Step title="Run the filter-chain">
+    ```bash
+    pipewire -c filter-chain.conf
+    ```
+  </Step>
+  <Step title="Route an application through the sink">
+    Open your system audio mixer (e.g., `pavucontrol`) and set the playback device for your target application to **DeepFilter Noise Canceling Sink**. The denoised audio plays back on your default output device automatically.
+  </Step>
+</Steps>
+
+The stereo sink configuration runs at 48 kHz with two channels (`FL FR`), suitable for stereo application output.
+
+## Debugging
+
+If the plugin does not load or the audio is not denoised, increase the log level to see detailed output from the plugin:
+
+```bash
+RUST_LOG=DEBUG pipewire -c filter-chain.conf
+```
+
+Set `RUST_LOG=INFO` for less verbose output, or `RUST_LOG=WARN` to see only warnings and errors:
+
+```bash
+RUST_LOG=WARN pipewire -c filter-chain.conf
+```
+
+## Latency
+
+The LADSPA plugin uses a zero-lookahead model, meaning it processes each STFT frame without buffering future frames. The minimum achievable latency is **20 ms**, which is the duration of one STFT window. Additional latency is added by PipeWire's own buffer scheduling and depends on your system's audio configuration.
+
+<Note>
+For latency-sensitive applications such as live monitoring through headphones, you may want to configure PipeWire's quantum (buffer size) to the smallest stable value your hardware supports. Consult the [PipeWire filter-chain documentation](https://gitlab.freedesktop.org/pipewire/pipewire/-/wikis/Filter-Chain) for tuning options.
+</Note>

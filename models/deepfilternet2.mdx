@@ -1,0 +1,101 @@
+---
+title: "DeepFilterNet2: real-time model for embedded devices"
+description: "DeepFilterNet2 reduces model complexity for real-time 48kHz speech enhancement on embedded devices, with full ONNX export support."
+---
+
+DeepFilterNet2 was presented at IWAENC 2022 in the paper *DeepFilterNet2: Towards Real-Time Speech Enhancement on Embedded Devices for Full-Band Audio*. It refines the original DeepFilterNet architecture with a focus on reducing computational complexity while preserving speech enhancement quality, making it practical for deployment on resource-constrained hardware such as microcontrollers, DSPs, and edge accelerators. DeepFilterNet2 also introduces ONNX export support, enabling inference without a PyTorch runtime.
+
+## Improvements over DeepFilterNet
+
+DeepFilterNet2 introduces several architectural changes that reduce complexity compared to the original model.
+
+**Redesigned convolutional blocks.** The encoder and decoder replace the original `convkxf` convolution style with `Conv2dNormAct` and `ConvTranspose2dNormAct` layers using separable convolutions throughout. The kernel configuration is controlled by two separate parameters: `CONV_KERNEL_INP` for the input layer (default `(3, 3)`) and `CONV_KERNEL` for intermediate layers (default `(1, 3)`), giving finer control over the receptive field.
+
+**Squeezed GRU with grouped operations.** The embedding GRU adopts either a `grouped` or `squeeze` type (configured via `GRU_TYPE`), replacing the plain stacked GRU from DeepFilterNet. This reduces the number of GRU parameters while retaining temporal modelling capacity. The number of embedding layers increases from 1 to 2 (`EMB_NUM_LAYERS=2`).
+
+**Iterative deep filtering.** DeepFilterNet2 adds `DF_N_ITER` (default 2), allowing the deep filtering stage to run multiple refinement passes over the spectrum. The original model ran a single pass.
+
+**Flexible encoder feature combination.** The encoder can either sum (`ENC_CONCAT=False`, default) or concatenate (`ENC_CONCAT=True`) ERB and DF pathway embeddings, providing a trade-off between parameter count and representational power.
+
+**Multi-frame module integration.** Like DeepFilterNet3, DeepFilterNet2 imports `df.multiframe` for multi-frame beamforming operations, enabling more accurate spectral filtering in the DF stage.
+
+## ONNX deployment
+
+Two ONNX archives are distributed in the `models/` directory.
+
+| File | Description |
+|---|---|
+| `DeepFilterNet2_onnx.tar.gz` | Standard ONNX model for general-purpose deployment |
+| `DeepFilterNet2_onnx_ll.tar.gz` | Low-latency ONNX variant with reduced algorithmic delay |
+
+ONNX models run without PyTorch. Load them with any ONNX-compatible runtime such as ONNX Runtime, TensorRT, or OpenVINO.
+
+<Note>
+  The low-latency (`_ll`) variant trades a small amount of quality for lower end-to-end delay. Use it in streaming applications where latency is the primary constraint.
+</Note>
+
+## Model parameters
+
+The following parameters are defined in `ModelParams` in `deepfilternet2.py`.
+
+| Parameter | Default | Description |
+|---|---|---|
+| `SR` | 48000 | Sampling rate in Hz |
+| `FFT_SIZE` | 960 | STFT window size in samples |
+| `HOP_SIZE` | 480 | STFT hop size in samples (50% overlap) |
+| `NB_ERB` | 32 | Number of ERB frequency bands |
+| `NB_DF` | 96 | Number of frequency bins used for deep filtering |
+| `DF_ORDER` | 5 | Deep filter order (number of filter taps) |
+| `DF_LOOKAHEAD` | 0 | Deep filter lookahead frames (0 = causal) |
+| `CONV_LOOKAHEAD` | 0 | Convolutional encoder lookahead (0 = causal) |
+| `CONV_CH` | 16 | Base number of convolutional channels |
+| `CONV_KERNEL` | `(1, 3)` | Kernel size for intermediate conv layers |
+| `CONV_KERNEL_INP` | `(3, 3)` | Kernel size for input conv layer |
+| `CONV_DEPTHWISE` | True | Use depthwise-separable convolutions in encoder |
+| `CONVT_DEPTHWISE` | True | Use depthwise-separable convolutions in decoder |
+| `EMB_HIDDEN_DIM` | 256 | Hidden dimension of the embedding GRU |
+| `EMB_NUM_LAYERS` | 2 | Number of embedding GRU layers |
+| `DF_HIDDEN_DIM` | 256 | Hidden dimension of the deep filter GRU |
+| `DF_NUM_LAYERS` | 3 | Number of deep filter GRU layers |
+| `DF_N_ITER` | 2 | Number of iterative deep filtering passes |
+| `GRU_TYPE` | `grouped` | GRU variant: `grouped` or `squeeze` |
+| `GRU_GROUPS` | 1 | Number of groups in grouped GRU |
+| `LINEAR_GROUPS` | 1 | Number of groups in grouped linear layers |
+| `ENC_CONCAT` | False | Concatenate (vs. sum) encoder embeddings |
+| `DFOP_METHOD` | `real_unfold` | Deep filtering implementation method |
+| `MASK_PF` | False | Enable post-filter mask |
+
+## Usage
+
+**Python**
+
+```python
+from df import enhance, init_df
+
+# Load DeepFilterNet2 explicitly
+model, df_state, _ = init_df(model_base_dir="DeepFilterNet2")
+enhanced_audio = enhance(model, df_state, noisy_audio)
+```
+
+**CLI**
+
+```bash
+# Enhance audio using DeepFilterNet2
+deepFilter -m DeepFilterNet2 path/to/noisy_audio.wav
+
+# With post-filter enabled
+deepFilter -m DeepFilterNet2 --pf path/to/noisy_audio.wav
+```
+
+## Citation
+
+If you use DeepFilterNet2 in your work, please cite the following paper.
+
+```bibtex
+@inproceedings{schroeter2022deepfilternet2,
+  title = {{DeepFilterNet2}: Towards Real-Time Speech Enhancement on Embedded Devices for Full-Band Audio},
+  author = {Schröter, Hendrik and Escalante-B., Alberto N. and Rosenkranz, Tobias and Maier, Andreas},
+  booktitle={17th International Workshop on Acoustic Signal Enhancement (IWAENC 2022)},
+  year = {2022},
+}
+```

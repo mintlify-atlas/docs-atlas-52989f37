@@ -1,0 +1,88 @@
+---
+title: "DeepFilterNet: Low-Complexity Speech Enhancement"
+description: "DeepFilterNet is a real-time speech enhancement framework for full-band 48kHz audio. It uses deep filtering to suppress noise and preserve speech quality."
+---
+
+DeepFilterNet is an open-source speech enhancement framework that removes background noise from audio in real time. Built on deep neural networks with a two-stage filtering architecture, it targets full-band 48kHz audio — the standard for modern voice applications — while keeping computational complexity low enough to run in real time on consumer hardware. The framework ships as a Python package on PyPI, a dependency-free Rust CLI binary, and a LADSPA plugin for PipeWire-based live microphone noise suppression.
+
+## Key features
+
+<CardGroup cols={2}>
+  <Card title="Real-time 48kHz processing" icon="waveform">
+    Processes full-band audio at 48kHz with a real-time factor well below 1.0, making it suitable for live communication and streaming applications.
+  </Card>
+  <Card title="Python PyPI package" icon="python">
+    Install with `pip install deepfilternet`. Integrates with PyTorch for GPU-accelerated batch processing and custom model training.
+  </Card>
+  <Card title="Rust CLI binary" icon="bolt">
+    A pre-compiled `deep-filter` binary with no Python dependencies. Runs on Linux, macOS, and Windows with a single command.
+  </Card>
+  <Card title="LADSPA PipeWire plugin" icon="microphone">
+    Real-time noise suppression on your microphone input using the LADSPA plugin with PipeWire filter-chain integration.
+  </Card>
+  <Card title="Pretrained models" icon="brain">
+    Three generations of pretrained models — DeepFilterNet, DeepFilterNet2, and DeepFilterNet3 — each improving on perceptual quality and efficiency.
+  </Card>
+  <Card title="ONNX export support" icon="arrow-right-from-bracket">
+    Export models to ONNX format via the optional `onnxruntime` dependency for deployment in non-PyTorch environments.
+  </Card>
+</CardGroup>
+
+## Architecture
+
+DeepFilterNet uses a two-stage approach to noise suppression that separates coarse spectral shaping from fine-grained frequency filtering:
+
+**Stage 1 — ERB-domain coarse filtering.** The first stage operates in the Equivalent Rectangular Bandwidth (ERB) domain. ERB bands approximate the frequency resolution of human hearing, grouping many STFT frequency bins into a smaller set of perceptually meaningful bands. A recurrent neural network predicts a gain mask across these bands and applies it to suppress noise at a broad spectral level with minimal computation.
+
+**Stage 2 — Deep filtering for fine-grained spectral filtering.** The second stage applies complex-valued filter coefficients to individual STFT frequency bins in the lower part of the spectrum (the first 96 bins by default). Rather than applying a scalar gain, deep filtering computes a small FIR filter per bin, allowing the network to exploit correlations across frames for more precise noise removal and better speech reconstruction. This stage recovers fine spectral detail that the ERB stage cannot resolve.
+
+Together the two stages achieve high perceptual quality while keeping the total parameter count and multiply-accumulate operations low, enabling deployment on embedded devices and real-time use on CPU.
+
+## Project structure
+
+| Component | Language | Description |
+|---|---|---|
+| `libDF` | Rust | Core data loading, augmentation, STFT/ISTFT processing, and ERB feature extraction |
+| `DeepFilterNet` | Python | Model training, evaluation, visualization, and pretrained model weights |
+| `pyDF` | Python/Rust | Python wrapper around the libDF STFT/ISTFT processing loop via PyO3 |
+| `pyDF-data` | Python/Rust | Python wrapper for libDF dataset functionality; provides a PyTorch `DataLoader` |
+| `ladspa` | Rust | LADSPA plugin for real-time microphone noise suppression with PipeWire |
+| `models` | — | Pretrained model weights for use with both the Python package and the Rust binary |
+
+## Citation
+
+If you use DeepFilterNet in your research, please cite the appropriate paper for the model version you use.
+
+**DeepFilterNet** — original paper:
+
+```bibtex
+@inproceedings{schroeter2022deepfilternet,
+  title={{DeepFilterNet}: A Low Complexity Speech Enhancement Framework for Full-Band Audio based on Deep Filtering},
+  author = {Schröter, Hendrik and Escalante-B., Alberto N. and Rosenkranz, Tobias and Maier, Andreas},
+  booktitle={ICASSP 2022 IEEE International Conference on Acoustics, Speech and Signal Processing (ICASSP)},
+  year={2022},
+  organization={IEEE}
+}
+```
+
+**DeepFilterNet2** — embedded and real-time improvements:
+
+```bibtex
+@inproceedings{schroeter2022deepfilternet2,
+  title = {{DeepFilterNet2}: Towards Real-Time Speech Enhancement on Embedded Devices for Full-Band Audio},
+  author = {Schröter, Hendrik and Escalante-B., Alberto N. and Rosenkranz, Tobias and Maier, Andreas},
+  booktitle={17th International Workshop on Acoustic Signal Enhancement (IWAENC 2022)},
+  year = {2022},
+}
+```
+
+**DeepFilterNet3** — perceptually motivated architecture:
+
+```bibtex
+@inproceedings{schroeter2023deepfilternet3,
+  title = {{DeepFilterNet}: Perceptually Motivated Real-Time Speech Enhancement},
+  author = {Schröter, Hendrik and Rosenkranz, Tobias and Escalante-B., Alberto N. and Maier, Andreas},
+  booktitle={INTERSPEECH},
+  year = {2023},
+}
+```

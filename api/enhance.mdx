@@ -1,0 +1,91 @@
+---
+title: "enhance() — denoise an audio tensor"
+description: "The enhance() function applies a loaded DeepFilterNet model to a PyTorch audio tensor, returning the noise-suppressed audio signal."
+---
+
+`enhance()` is the primary inference function in DeepFilterNet. Given a preloaded model and a `DF` state object (both returned by `init_df()`), it runs the full deep filtering pipeline on a time-domain audio tensor and returns the noise-suppressed result. The function is decorated with `@torch.no_grad()`, so no gradient computation occurs during inference, making it safe and efficient to call in production without wrapping in a `torch.no_grad()` context yourself.
+
+## Function signature
+
+```python
+enhance(
+    model: nn.Module,
+    df_state: DF,
+    audio: Tensor,
+    pad=True,
+    atten_lim_db: Optional[float] = None,
+) -> Tensor
+```
+
+## Parameters
+
+<ParamField path="model" type="nn.Module" required>
+  A DeepFilterNet model loaded via `init_df()`. The model is automatically set to eval mode before inference.
+</ParamField>
+
+<ParamField path="df_state" type="DF" required>
+  The `DF` state object used for STFT analysis, ISTFT synthesis, and ERB feature calculation. Also returned by `init_df()`.
+</ParamField>
+
+<ParamField path="audio" type="Tensor" required>
+  Time-domain audio tensor of shape `[C, T]`, where `C` is the number of channels and `T` is the number of samples. The sampling rate must match the rate the model and `df_state` were configured with (48 kHz by default).
+</ParamField>
+
+<ParamField path="pad" type="bool" default="True">
+  Pad the audio to compensate for the algorithmic delay introduced by the real-time STFT/ISTFT implementation. When `True`, the output has the same shape as the input. When `False`, the output is slightly shorter and time-shifted.
+</ParamField>
+
+<ParamField path="atten_lim_db" type="float">
+  Optional noise attenuation limit in decibels. When set, the enhanced signal is blended with the noisy input so that no more than this many dB of noise is suppressed. For example, a value of `12` suppresses at most 12 dB and retains the remaining noise. Useful for applications that require a natural-sounding result rather than maximum suppression.
+</ParamField>
+
+## Returns
+
+<ResponseField name="enhanced" type="Tensor">
+  The noise-suppressed time-domain audio tensor.
+
+  - If `pad=False`: shape `[C, T']` where `T' < T`, slightly delayed relative to the input due to STFT framing.
+  - If `pad=True` (default): same shape as the input `[C, T]`, with the delay compensated by padding.
+</ResponseField>
+
+## Usage example
+
+```python
+from df import enhance, init_df
+
+model, df_state, _, _ = init_df()
+enhanced_audio = enhance(model, df_state, noisy_audio)
+```
+
+## Attenuation limiting
+
+The `atten_lim_db` parameter controls how aggressively noise is suppressed. Instead of applying the full deep filter output, it linearly blends the enhanced signal with the original noisy input:
+
+```
+output = noisy * lim + enhanced * (1 - lim)
+```
+
+where `lim = 10 ** (-abs(atten_lim_db) / 20)`.
+
+This is useful when fully suppressed noise sounds unnatural or when you want to preserve some ambient texture in the output.
+
+```python
+from df import enhance, init_df
+
+model, df_state, _, _ = init_df()
+
+# Suppress at most 12 dB of noise; residual noise is retained
+enhanced_audio = enhance(model, df_state, noisy_audio, atten_lim_db=12)
+```
+
+## Delay compensation
+
+The real-time STFT/ISTFT implementation introduces an algorithmic delay of `n_fft - hop_size` samples. For the default DeepFilterNet3 configuration (FFT size 960, hop size 480), this is 480 samples at 48 kHz — exactly 10 ms.
+
+When `pad=True` (the default), `enhance()` prepends zeros to the input before processing and trims the corresponding delay from the output, so the returned tensor aligns with the original in time and has the same length `[C, T]`.
+
+When `pad=False`, no trimming is applied and the output is returned as-is from the ISTFT, making it `T'` samples long where `T' < T`. Use this only if you are handling the delay externally, for example in a streaming context where you are feeding overlapping chunks.
+
+<Note>
+  Because `enhance()` is decorated with `@torch.no_grad()`, gradients are never computed through this function. Do not use it as part of a training loop or differentiable pipeline.
+</Note>

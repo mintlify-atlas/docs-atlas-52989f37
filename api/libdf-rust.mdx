@@ -1,0 +1,253 @@
+---
+title: "libDF Rust library — low-level audio processing"
+description: "libDF is the Rust library powering DeepFilterNet's STFT processing, data augmentation, and optional C API for native integrations."
+---
+
+libDF is the core Rust library that implements signal processing, data loading, and augmentation for DeepFilterNet. It exposes a C API (via cbindgen) for native integrations such as the LADSPA plugin, and a WebAssembly binding for browser-based deployments.
+
+<Note>
+  Most users should use the Python bindings (`pyDF`) or the `deepFilter` / `deep-filter` CLI rather than depending on the Rust library directly. The Rust API is intended for embedders building native plugins, audio pipelines, or WASM applications.
+</Note>
+
+## Rust crate
+
+The crate is published as `deep_filter` on crates.io (package name) with the compiled library artifact named `df`. It targets stable Rust 1.70 and above and compiles to `cdylib`, `rlib`, and `staticlib` simultaneously, making it suitable for both Rust consumers and FFI consumers.
+
+Key modules and their purposes:
+
+| Module | Feature flag | Description |
+|--------|-------------|-------------|
+| `lib` (core) | always | `DFState` struct with STFT/ISTFT analysis–synthesis loop, ERB filter-bank computation, and normalization utilities. |
+| `transforms` | `transforms` | Sample-rate conversion via `rubato` and other audio transforms used during training and inference. |
+| `augmentations` | `dataset` | Data augmentation routines: gain, reverb, noise mixing, clipping simulation. Used by the training data loader. |
+| `dataloader` | `dataset` | Multi-threaded HDF5 data loader backed by `rayon` for training. Linux only. |
+| `dataset` | `dataset` | HDF5 dataset abstraction for speech, noise, and RIR corpora. |
+| `wav_utils` | `wav-utils` | Read and write PCM WAV files via `hound`. |
+| `tract` | `tract` | ONNX model inference without Python or PyTorch — see [ONNX inference](#onnx-inference-tract) below. |
+| `capi` | `capi` | C-compatible exported symbols for FFI consumers — see [C API](#c-api) below. |
+| `wasm` | `wasm` | WebAssembly bindings via `wasm-bindgen` — see [WASM support](#wasm-support) below. |
+| `logging` | `logging` | Internal log channel used to route Rust log messages back to C or WASM callers. |
+
+## C API
+
+The C API is compiled in when the `capi` feature is enabled. It is consumed by the [LADSPA plugin](https://github.com/Rikorose/DeepFilterNet/tree/main/ladspa) for real-time noise suppression in PipeWire and JACK pipelines, and by any native application that cannot link Rust directly.
+
+All functions use `extern "C"` linkage with `#[no_mangle]`. Raw pointer ownership follows a create/free pattern: the caller owns the `DFState*` returned by `df_create` and must release it with `df_free`.
+
+### `df_create`
+
+Create and initialise a DeepFilterNet model from a `.tar.gz` ONNX archive.
+
+```c
+DFState* df_create(
+    const char* path,
+    float       atten_lim,
+    const char* log_level   /* nullable */
+);
+```
+
+- `path` — File-system path to the model tar.gz.
+- `atten_lim` — Attenuation limit in dB. Pass `100.0` for unlimited suppression.
+- `log_level` — Log level string (`"warn"`, `"info"`, `"debug"`). Pass `NULL` to disable logging.
+
+Returns a heap-allocated `DFState*`. Returns a non-null pointer on success; the process panics on failure (invalid path or corrupt model).
+
+---
+
+### `df_get_frame_length`
+
+Return the number of samples in each processing frame (equal to the STFT hop size).
+
+```c
+size_t df_get_frame_length(DFState* st);
+```
+
+Callers must allocate input and output buffers of exactly this length before calling `df_process_frame`.
+
+---
+
+### `df_process_frame`
+
+Process one frame of audio samples. This is the main per-frame entry point for streaming applications.
+
+```c
+float df_process_frame(
+    DFState* st,
+    float*   input,    /* length = df_get_frame_length() */
+    float*   output    /* length = df_get_frame_length() */
+);
+```
+
+Returns the local SNR estimate of the current frame in dB. A high local SNR (> 30 dB) means the signal is clean and gains may be bypassed internally.
+
+---
+
+### `df_process_frame_raw`
+
+Lower-level variant that exposes raw ERB gains and deep-filter coefficients instead of a processed audio output. Useful for custom spectral processing or visualisation.
+
+```c
+float df_process_frame_raw(
+    DFState*  st,
+    float*    input,          /* spectrum of shape [n_freqs, 2] */
+    float**   out_gains_p,    /* output: ERB gains [nb_erb], may be set to NULL */
+    float**   out_coefs_p     /* output: DF coefs [df_order, nb_df_freqs, 2], may be set to NULL */
+);
+```
+
+Either output pointer may be set to `NULL` by the callee when the local SNR exceeds the threshold and no processing is needed.
+
+---
+
+### `df_set_atten_lim`
+
+Dynamically update the attenuation limit without recreating the model state.
+
+```c
+void df_set_atten_lim(DFState* st, float lim_db);
+```
+
+---
+
+### `df_set_post_filter_beta`
+
+Enable or tune the post-filter. A beta of `0.0` disables the post-filter entirely; values in the range `0.02`–`0.05` are typical.
+
+```c
+void df_set_post_filter_beta(DFState* st, float beta);
+```
+
+---
+
+### `df_next_log_msg` / `df_free_log_msg`
+
+Poll for the next queued log message (non-blocking). Returns `NULL` when the queue is empty. The returned string must be freed with `df_free_log_msg`.
+
+```c
+char* df_next_log_msg(DFState* st);
+void  df_free_log_msg(char* ptr);
+```
+
+---
+
+### `df_free`
+
+Release all resources owned by the `DFState`.
+
+```c
+void df_free(DFState* model);
+```
+
+---
+
+### Minimal integration example
+
+```c
+#include <deep_filter/deep_filter.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+int main(void) {
+    DFState* df = df_create("DeepFilterNet3_ll_onnx.tar.gz", 100.0f, "warn");
+
+    size_t frame_len = df_get_frame_length(df);
+    float* input  = calloc(frame_len, sizeof(float));
+    float* output = calloc(frame_len, sizeof(float));
+
+    /* fill input with one frame of 48kHz mono audio ... */
+
+    float lsnr = df_process_frame(df, input, output);
+    printf("Local SNR: %.1f dB\n", lsnr);
+
+    free(input);
+    free(output);
+    df_free(df);
+    return 0;
+}
+```
+
+## ONNX inference (tract)
+
+The `tract` module (`feature = "tract"`) loads the three ONNX sub-graphs packed inside the model tar.gz — encoder (`enc.onnx`), ERB decoder (`erb_dec.onnx`), and DF decoder (`df_dec.onnx`) — and runs them with [tract](https://github.com/sonos/tract), a pure-Rust ONNX runtime.
+
+Because `tract` links statically with no Python, PyTorch, or ONNX Runtime dependency, the resulting binary is fully self-contained. This is the inference backend used by both the `deep-filter` CLI and the LADSPA plugin, enabling **zero-dependency deployment** on embedded systems, servers, and audio plugin hosts.
+
+The entry point for Rust consumers is `DfTract`:
+
+```rust
+use df::tract::{DfParams, DfTract, RuntimeParams};
+use std::path::PathBuf;
+
+let df_params = DfParams::new(PathBuf::from("DeepFilterNet3_ll_onnx.tar.gz"))?;
+let r_params  = RuntimeParams::default().with_atten_lim(100.0);
+let mut model = DfTract::new(df_params, &r_params)?;
+
+// process frames ...
+```
+
+## Building
+
+### Library and `deep-filter` binary
+
+```bash
+# Build the library in release mode with the default feature set
+cargo build --release -p deep_filter
+
+# Build the deep-filter binary (requires tract, wav-utils, transforms, bin features)
+cargo build --release -p deep_filter --bin deep-filter \
+  --features "bin,tract,wav-utils,transforms,default-model"
+```
+
+### LADSPA plugin
+
+```bash
+# Build the LADSPA plugin (in the ladspa/ workspace member)
+cargo build --release -p deep-filter-ladspa
+ls target/release/libdeep_filter_ladspa*
+```
+
+The compiled `.so` can be copied to `~/.ladspa/` or `/usr/lib/ladspa/` for use with PipeWire or JACK filter chains.
+
+### C-compatible shared library
+
+```bash
+# Build with C API enabled (requires cargo-c)
+cargo cinstall --release --features capi \
+  --destdir /usr/local \
+  -p deep_filter
+```
+
+This installs `libdeepfilter.so`, `libdeepfilter.a`, `deep_filter/deep_filter.h`, and a `deepfilter.pc` pkg-config file.
+
+## Adding libDF to a Rust project
+
+```toml
+[dependencies]
+deep_filter = { version = "0.5", features = ["tract", "default-model"] }
+```
+
+To enable the C API:
+
+```toml
+[dependencies]
+deep_filter = { version = "0.5", features = ["capi"] }
+```
+
+To enable dataset loading for training pipelines (Linux only):
+
+```toml
+[dependencies]
+deep_filter = { version = "0.5", features = ["dataset"] }
+```
+
+## WASM support
+
+The `wasm` feature compiles libDF to WebAssembly using `wasm-bindgen`. The WASM module exposes the same processing primitives as the C API — `df_create`, `df_get_frame_length`, `df_process_frame`, `df_set_atten_lim`, and `df_set_post_filter_beta` — with one key difference: `df_create` accepts the model file as a `&[u8]` byte slice rather than a file-system path, which is appropriate for browser environments where direct file access is unavailable.
+
+Build with `wasm-pack`:
+
+```bash
+wasm-pack build --release -- --features wasm --no-default-features
+```
+
+The resulting package can be imported from JavaScript and used to run real-time noise suppression in the browser or in Node.js audio worklets.

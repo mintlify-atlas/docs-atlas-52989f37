@@ -1,81 +1,157 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
-icon: 'rocket'
+title: "Get started with DeepFilterNet"
+description: "Enhance your first noisy audio file in minutes using the Python pip package or the pre-built Rust binary — no training or configuration required."
 ---
 
-## Get started in three steps
+By the end of this quickstart you will have DeepFilterNet installed and will have produced an enhanced audio file from a noisy input. You can choose between the Python path, which gives you PyTorch integration and supports resampling any input audio, or the Rust binary path, which requires no Python and works with a single downloaded file.
 
-Get your documentation site running locally and make your first customization.
+<Tabs>
+  <Tab title="Python (pip)">
+    <Steps>
+      <Step title="Install PyTorch">
+        DeepFilterNet requires PyTorch 1.9 or later. Install the CPU or CUDA build from the PyTorch index:
 
-### Step 1: Set up your local environment
+        ```bash
+        # CPU-only build
+        pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+        # CUDA 12.1 build
+        pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu121
+        ```
 
-### Step 2: Deploy your changes
+        Visit [pytorch.org](https://pytorch.org/get-started/locally/) to find the correct install command for your platform and CUDA version.
+      </Step>
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+      <Step title="Install DeepFilterNet">
+        Install the `deepfilternet` package from PyPI:
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+        ```bash
+        pip install deepfilternet
+        ```
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+        This installs the `deepFilter` command-line entry point and the `df` Python module. The pretrained DeepFilterNet3 model weights are downloaded automatically on first use.
+      </Step>
 
-### Step 3: Go live
+      <Step title="Enhance an audio file from the command line">
+        Run the `deepFilter` command, passing one or more noisy WAV files:
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+        ```bash
+        deepFilter path/to/noisy_audio.wav
+        ```
+
+        Enhanced files are written to an `out/` directory by default. Use `--output-dir` to specify a different location:
+
+        ```bash
+        deepFilter --output-dir ./enhanced path/to/noisy_audio.wav
+        ```
+
+        To use a specific pretrained model version, pass its name with `-m`:
+
+        ```bash
+        # Use the original DeepFilterNet model
+        deepFilter -m DeepFilterNet path/to/noisy_audio.wav
+
+        # Use DeepFilterNet2
+        deepFilter -m DeepFilterNet2 path/to/noisy_audio.wav
+        ```
+      </Step>
+
+      <Step title="Use DeepFilterNet in a Python script">
+        Import `init_df` to load the model and `enhance` to process audio tensors. The following example downloads a sample file and enhances it:
+
+        ```python
+        from df.enhance import enhance, init_df, load_audio, save_audio
+        from df.utils import download_file
+
+        # Load the default pretrained model (DeepFilterNet3)
+        model, df_state, _ = init_df()
+
+        # Load your audio file — the library resamples to the model's sample rate automatically
+        audio_path = download_file(
+            "https://github.com/Rikorose/DeepFilterNet/raw/e031053/assets/noisy_snr0.wav",
+            download_dir=".",
+        )
+        audio, _ = load_audio(audio_path, sr=df_state.sr())
+
+        # Suppress noise
+        enhanced = enhance(model, df_state, audio)
+
+        # Save the result
+        save_audio("enhanced.wav", enhanced, df_state.sr())
+        ```
+
+        For programmatic use without loading from disk, pass a `torch.Tensor` of shape `[channels, samples]` directly to `enhance`:
+
+        ```python
+        from df import enhance, init_df
+
+        model, df_state, _ = init_df()  # loads DeepFilterNet3 by default
+        enhanced_audio = enhance(model, df_state, noisy_audio)
+        ```
+      </Step>
+    </Steps>
+  </Tab>
+
+  <Tab title="Rust binary">
+    <Steps>
+      <Step title="Download the pre-compiled binary">
+        Go to the [DeepFilterNet releases page](https://github.com/Rikorose/DeepFilterNet/releases/) and download the `deep-filter` binary for your platform (Linux, macOS, or Windows). No Python or PyTorch installation is required.
+
+        Make the binary executable on Linux and macOS:
+
+        ```bash
+        chmod +x deep-filter
+        ```
+      </Step>
+
+      <Step title="Enhance a WAV file">
+        Pass one or more 48kHz WAV files to the binary:
+
+        ```bash
+        deep-filter noisy_audio.wav
+        ```
+
+        Enhanced files are written to an `out/` directory. Use `-o` to specify a different output directory:
+
+        ```bash
+        deep-filter -o ./enhanced noisy_audio.wav
+        ```
+
+        Additional options:
+
+        ```bash
+        deep-filter --help
+
+        USAGE:
+            deep-filter [OPTIONS] [FILES]...
+
+        OPTIONS:
+            -D, --compensate-delay    Compensate delay of STFT and model lookahead
+            -m, --model <MODEL>       Path to model tar.gz (required if no default was compiled in)
+            -o, --out-dir <OUT_DIR>   Output directory [default: out]
+                --pf                  Enable post-filter
+            -v, --verbose             Logging verbosity
+            -V, --version             Print version information
+        ```
+      </Step>
+    </Steps>
+
+    <Note>
+      The Rust binary currently only supports WAV files with a sampling rate of 48kHz. If your audio is at a different sample rate, use the Python package, which automatically resamples the input to 48kHz before processing.
+    </Note>
+  </Tab>
+</Tabs>
 
 ## Next steps
 
-Now that you have your docs running, explore these key features:
-
-<CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
+<CardGroup cols={3}>
+  <Card title="Python API" icon="python" href="/usage/python-api">
+    Full reference for `enhance`, `init_df`, and the `DF` state object for advanced programmatic use.
+  </Card>
+  <Card title="CLI tool" icon="terminal" href="/usage/cli-tool">
+    All flags and options for the `deepFilter` and `deep-filter` command-line tools.
+  </Card>
+  <Card title="Models overview" icon="brain" href="/models/overview">
+    Compare DeepFilterNet, DeepFilterNet2, and DeepFilterNet3 to choose the right model for your use case.
+  </Card>
 </CardGroup>
-
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>

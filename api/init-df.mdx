@@ -1,0 +1,129 @@
+---
+title: "init_df() — load a DeepFilterNet model"
+description: "init_df() initializes a DeepFilterNet model and DF state from a pretrained checkpoint or custom directory, with control over epoch, post-filter, and logging."
+---
+
+`init_df()` is the setup function for DeepFilterNet inference. Call it once at startup to load a pretrained or custom model, its configuration, and the associated `DF` processing state. The four return values are then passed directly to `enhance()` for each audio file you want to process. By default, `init_df()` downloads and loads **DeepFilterNet3**, the latest pretrained model, automatically caching it on disk.
+
+## Function signature
+
+```python
+def init_df(
+    model_base_dir: Optional[str] = None,
+    post_filter: bool = False,
+    log_level: str = "INFO",
+    log_file: Optional[str] = "enhance.log",
+    config_allow_defaults: bool = True,
+    epoch: Union[str, int, None] = "best",
+    default_model: str = DEFAULT_MODEL,
+    mask_only: bool = False,
+) -> Tuple[nn.Module, DF, str, int]
+```
+
+## Parameters
+
+<ParamField path="model_base_dir" type="str">
+  Path to a model directory containing a `config.ini` and a `checkpoints/` subdirectory. Alternatively, pass a pretrained model name — `"DeepFilterNet"`, `"DeepFilterNet2"`, or `"DeepFilterNet3"` — to download and use that model automatically. When `None`, the model specified by `default_model` is loaded.
+</ParamField>
+
+<ParamField path="post_filter" type="bool" default="False">
+  Enable a post-processing filter for additional noise reduction beyond the base model. This applies a spectral mask refinement step that can further suppress residual noise in very noisy conditions.
+</ParamField>
+
+<ParamField path="log_level" type="str" default="INFO">
+  Controls the verbosity of log output. Accepted values are `"INFO"`, `"DEBUG"`, `"ERROR"`, and `"none"`.
+</ParamField>
+
+<ParamField path="log_file" type="str" default="enhance.log">
+  File name for log output. The file is written inside `model_base_dir`. Pass `None` to disable file logging entirely.
+</ParamField>
+
+<ParamField path="config_allow_defaults" type="bool" default="True">
+  Whether new configuration keys not present in `config.ini` may be initialized with their default values. Set to `False` to raise an error on unknown keys instead.
+</ParamField>
+
+<ParamField path="epoch" type="str | int" default="best">
+  Specifies which model checkpoint to load. Options:
+
+  - `"best"` — loads the checkpoint marked as best (default)
+  - `"latest"` — loads the most recent checkpoint by epoch number
+  - An integer — loads the checkpoint for that specific epoch
+  - `"none"` or `None` — skips checkpoint loading entirely (model is initialized with random weights)
+</ParamField>
+
+<ParamField path="default_model" type="str" default="DeepFilterNet3">
+  The pretrained model name to use when `model_base_dir` is `None`. One of `"DeepFilterNet"`, `"DeepFilterNet2"`, or `"DeepFilterNet3"`.
+</ParamField>
+
+<ParamField path="mask_only" type="bool" default="False">
+  Use only the ERB mask stage and skip the deep filtering stage entirely. This reduces computation and can be useful for lighter-weight deployments where the full deep filtering quality is not required.
+</ParamField>
+
+## Returns
+
+<ResponseField name="model" type="nn.Module">
+  The initialized DeepFilterNet model, already moved to GPU if one is available, and ready for inference. Pass this directly to `enhance()`.
+</ResponseField>
+
+<ResponseField name="df_state" type="DF">
+  The deep filtering state object used for STFT analysis, ISTFT synthesis, and ERB filterbank operations. Pass this directly to `enhance()`.
+</ResponseField>
+
+<ResponseField name="suffix" type="str">
+  A string suffix derived from the model directory name, suitable for use in output file names (e.g., `"DeepFilterNet3"` or `"DeepFilterNet3_pf"` with post-filter enabled).
+</ResponseField>
+
+<ResponseField name="epoch" type="int">
+  The epoch number of the loaded checkpoint. Useful for logging and reproducibility tracking.
+</ResponseField>
+
+## Usage examples
+
+**Load the default model (DeepFilterNet3):**
+
+```python
+from df import enhance, init_df
+
+model, df_state, suffix, epoch = init_df()
+enhanced = enhance(model, df_state, noisy_audio)
+```
+
+**Load a specific pretrained model by name:**
+
+```python
+from df import init_df
+
+model, df_state, suffix, epoch = init_df("DeepFilterNet2")
+```
+
+**Load a custom model from a local directory:**
+
+```python
+from df import init_df
+
+model, df_state, suffix, epoch = init_df("/path/to/my_model/")
+```
+
+**Load with the post-filter enabled:**
+
+```python
+from df import init_df
+
+model, df_state, suffix, epoch = init_df(post_filter=True)
+```
+
+**Load a specific checkpoint epoch:**
+
+```python
+from df import init_df
+
+# Load the checkpoint saved at epoch 50
+model, df_state, suffix, epoch = init_df(epoch=50)
+
+# Load the latest available checkpoint
+model, df_state, suffix, epoch = init_df(epoch="latest")
+```
+
+<Note>
+  Pretrained models are downloaded to a local cache directory on first use. Subsequent calls with the same model name skip the download and load from cache.
+</Note>

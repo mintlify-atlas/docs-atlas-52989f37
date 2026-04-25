@@ -1,0 +1,187 @@
+---
+title: "Install DeepFilterNet"
+description: "Install DeepFilterNet via pip for Python and PyTorch integration, download a pre-built binary for zero-dependency CLI use, or build everything from source."
+---
+
+DeepFilterNet offers three installation paths. The PyPI package is the recommended starting point for most users: it provides the `deepFilter` command, the `df` Python module, and optional extras for training and evaluation. The pre-built Rust binary gives you a single executable with no Python dependency. Building from source is necessary if you want to modify the Rust core (`libDF`) or the Python data loading extension (`pyDF-data`).
+
+<Warning>
+  DeepFilterNet requires **Python 3.8 or later**. Python 3.7 and below are not supported.
+</Warning>
+
+## System requirements
+
+| Requirement | Minimum version | Notes |
+|---|---|---|
+| Python | 3.8 | Required for the PyPI package and manual build |
+| PyTorch | 1.9 | Install separately from [pytorch.org](https://pytorch.org) before installing DeepFilterNet |
+| Rust toolchain | 1.70 | Required only when building from source |
+| HDF5 headers | Any recent | Required only for `pyDF-data` (training data loading); Ubuntu: `libhdf5-dev` |
+
+## Installation
+
+<Tabs>
+  <Tab title="PyPI (recommended)">
+    Install PyTorch first, then install the `deepfilternet` package. The PyPI package bundles pre-compiled `libdf` binaries so you do not need Rust installed.
+
+    <Steps>
+      <Step title="Install PyTorch">
+        ```bash
+        # CPU-only
+        pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+
+        # CUDA 11.8
+        pip install torch==2.1+cu118 torchaudio==2.1 --extra-index-url https://download.pytorch.org/whl/cu118
+
+        # CUDA 12.1
+        pip install torch==2.1+cu121 torchaudio==2.1 --extra-index-url https://download.pytorch.org/whl/cu121
+        ```
+      </Step>
+
+      <Step title="Install DeepFilterNet">
+        Choose the installation variant that matches your use case:
+
+        ```bash
+        # Basic install — inference and enhancement only
+        pip install deepfilternet
+
+        # With training support (Linux only) — adds data loading via pyDF-data
+        pip install deepfilternet[train]
+
+        # With evaluation metrics — adds PESQ, STOI, and SciPy
+        pip install deepfilternet[eval]
+
+        # With both training and evaluation extras
+        pip install "deepfilternet[train,eval]"
+
+        # With ONNX export support
+        pip install "deepfilternet[dnsmos-local]"
+        ```
+
+        The available extras defined in `pyproject.toml` are:
+
+        | Extra | Packages added | Purpose |
+        |---|---|---|
+        | `train` | `deepfilterdataloader`, `icecream` | HDF5 dataset loading for training |
+        | `eval` | `pystoi`, `pesq`, `scipy` | Objective speech quality metrics |
+        | `soundfile` | `soundfile` | Alternative audio I/O backend |
+        | `dnsmos-local` | `onnxruntime` | Local ONNX-based DNSMOS evaluation |
+
+        <Note>
+          Training is only tested on Linux. The `train` extra installs `deepfilterdataloader`, which is a compiled Rust extension that requires a compatible binary for your platform.
+        </Note>
+      </Step>
+
+      <Step title="Verify the installation">
+        ```bash
+        deepFilter --version
+        ```
+
+        You should see the DeepFilterNet version number printed to stdout.
+      </Step>
+    </Steps>
+  </Tab>
+
+  <Tab title="Pre-built binary">
+    The `deep-filter` Rust binary has no Python or PyTorch dependency and runs on Linux, macOS, and Windows.
+
+    <Steps>
+      <Step title="Download the binary">
+        Go to the [DeepFilterNet releases page](https://github.com/Rikorose/DeepFilterNet/releases/) and download the `deep-filter` archive for your operating system and architecture.
+      </Step>
+
+      <Step title="Make it executable (Linux and macOS)">
+        ```bash
+        chmod +x deep-filter
+        # Optionally move it to a directory on your PATH
+        mv deep-filter /usr/local/bin/deep-filter
+        ```
+      </Step>
+
+      <Step title="Verify the binary">
+        ```bash
+        deep-filter --version
+        ```
+      </Step>
+    </Steps>
+
+    <Note>
+      The pre-built binary only supports WAV files at 48kHz. Use the Python package if you need to process audio at other sample rates, since the Python path resamples automatically.
+    </Note>
+  </Tab>
+
+  <Tab title="From source">
+    Building from source compiles `libDF` (the Rust core) and the `pyDF` Python extension using `maturin`. Use a `conda` or `virtualenv` environment.
+
+    <Steps>
+      <Step title="Install Rust">
+        Install the Rust toolchain via [rustup](https://rustup.rs/):
+
+        ```bash
+        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+        ```
+
+        DeepFilterNet requires Rust 1.70 or later.
+      </Step>
+
+      <Step title="Clone the repository">
+        ```bash
+        git clone https://github.com/Rikorose/DeepFilterNet.git
+        cd DeepFilterNet
+        ```
+      </Step>
+
+      <Step title="Install PyTorch">
+        ```bash
+        pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+        ```
+      </Step>
+
+      <Step title="Install build tools and Python dependencies">
+        ```bash
+        pip install maturin poetry
+
+        # Option A: install the DeepFilterNet Python package into your environment
+        poetry -C DeepFilterNet install -E train -E eval
+
+        # Option B: install only dependencies and work against the repository source
+        poetry -C DeepFilterNet install -E train -E eval --no-root
+        export PYTHONPATH=$PWD/DeepFilterNet
+        ```
+      </Step>
+
+      <Step title="Build and install the pyDF extension">
+        `pyDF` provides the Python-accessible STFT/ISTFT processing loop:
+
+        ```bash
+        maturin develop --release -m pyDF/Cargo.toml
+        ```
+      </Step>
+
+      <Step title="(Optional) Build pyDF-data for training">
+        `pyDF-data` provides the HDF5-backed PyTorch `DataLoader`. It requires HDF5 headers:
+
+        ```bash
+        # Ubuntu / Debian
+        sudo apt-get install libhdf5-dev
+
+        # Then build the extension
+        maturin develop --release -m pyDF-data/Cargo.toml
+
+        # If HDF5 linking fails, build with the static feature to compile HDF5 from source
+        maturin develop --release --features hdf5-static -m pyDF-data/Cargo.toml
+        ```
+
+        <Note>
+          Training is only tested on Linux. The HDF5 static build (`--features hdf5-static`) compiles HDF5 from source and does not require system headers, but takes longer to build.
+        </Note>
+      </Step>
+
+      <Step title="Verify the build">
+        ```bash
+        python -c "from df import enhance, init_df; print('OK')"
+        ```
+      </Step>
+    </Steps>
+  </Tab>
+</Tabs>

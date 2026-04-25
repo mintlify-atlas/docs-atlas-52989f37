@@ -1,0 +1,84 @@
+---
+title: "DeepFilterNet: original speech enhancement model"
+description: "The original DeepFilterNet model combines ERB-domain gain masking with complex spectral deep filtering for full-band 48kHz speech enhancement."
+---
+
+DeepFilterNet is the original model in the DeepFilterNet family, presented at ICASSP 2022 in the paper *DeepFilterNet: A Low Complexity Speech Enhancement Framework for Full-Band Audio based on Deep Filtering*. It introduces a two-stage processing pipeline that separates broadband noise suppression from fine-grained spectral filtering, enabling low-complexity real-time speech enhancement at 48kHz. The model demonstrated strong performance on the DNS Challenge benchmark while keeping computational cost low enough for CPU inference.
+
+## Architecture
+
+DeepFilterNet processes audio through two complementary stages that operate in parallel from a shared encoder.
+
+**ERB-domain noise reduction stage.** The first stage works in the Equivalent Rectangular Bandwidth (ERB) domain. An ERB filterbank compresses the full spectrum into a small number of perceptually spaced frequency bands. A convolutional encoder extracts spatial and temporal features from these bands, and a GRU-based decoder produces a real-valued gain mask. Applying this mask attenuates broadband noise efficiently across the entire spectrum.
+
+**Deep filtering stage.** The second stage operates on the raw complex STFT spectrum for the lower frequency bins (up to `nb_df` bins, default 96). Rather than a simple gain mask, the model predicts complex filter coefficients that are applied using the deep filtering operation (`DfOp`). This allows phase-aware filtering and captures fine spectral structure that a magnitude mask alone cannot recover. The default implementation uses the `real_unfold` method (`DFOP_METHOD`).
+
+**Temporal modeling.** Both stages share a joint encoder embedding. GRU layers (`emb_hidden_dim=256`, `emb_num_layers=1` by default) model temporal dependencies across frames. The DF branch adds its own GRU stack (`df_hidden_dim=256`, `df_num_layers=3`) to produce per-frame filter coefficients. Optional grouped GRU and grouped linear layers (`GRU_GROUPS`, `LINEAR_GROUPS`) reduce parameter count while preserving representational capacity.
+
+## Model parameters
+
+The following parameters are defined in `ModelParams` in `deepfilternet.py` and can be overridden via `config.ini`.
+
+| Parameter | Default | Description |
+|---|---|---|
+| `SR` | 48000 | Sampling rate in Hz |
+| `FFT_SIZE` | 960 | STFT window size in samples |
+| `HOP_SIZE` | 480 | STFT hop size in samples (50% overlap) |
+| `NB_ERB` | 32 | Number of ERB frequency bands |
+| `NB_DF` | 96 | Number of frequency bins used for deep filtering |
+| `DF_ORDER` | 5 | Deep filter order (number of filter taps) |
+| `DF_LOOKAHEAD` | 0 | Deep filter lookahead frames (0 = causal) |
+| `CONV_LOOKAHEAD` | 0 | Convolutional encoder lookahead (0 = causal) |
+| `CONV_CH` | 16 | Base number of convolutional channels |
+| `CONV_K_ENC` | 2 | Encoder convolution kernel size |
+| `CONV_K_DEC` | 1 | Decoder convolution kernel size |
+| `CONV_DEPTHWISE` | True | Use depthwise-separable convolutions in encoder |
+| `CONVT_DEPTHWISE` | True | Use depthwise-separable convolutions in decoder |
+| `EMB_HIDDEN_DIM` | 256 | Hidden dimension of the embedding GRU |
+| `EMB_NUM_LAYERS` | 1 | Number of embedding GRU layers |
+| `DF_HIDDEN_DIM` | 256 | Hidden dimension of the deep filter GRU |
+| `DF_NUM_LAYERS` | 3 | Number of deep filter GRU layers |
+| `GRU_GROUPS` | 1 | Number of groups in grouped GRU |
+| `LINEAR_GROUPS` | 1 | Number of groups in grouped linear layers |
+| `DFOP_METHOD` | `real_unfold` | Deep filtering implementation method |
+| `MASK_PF` | False | Enable post-filter mask |
+
+<Note>
+  Setting `CONV_LOOKAHEAD` or `DF_LOOKAHEAD` to values greater than 0 introduces algorithmic delay but can improve quality. The default configuration is fully causal, suitable for real-time use.
+</Note>
+
+## Usage
+
+**Python**
+
+```python
+from df import enhance, init_df
+
+# Explicitly load the original DeepFilterNet model
+model, df_state, _ = init_df(model_base_dir="DeepFilterNet")
+enhanced_audio = enhance(model, df_state, noisy_audio)
+```
+
+**CLI**
+
+```bash
+# Enhance audio using the original DeepFilterNet model
+deepFilter -m DeepFilterNet path/to/noisy_audio.wav
+
+# With post-filter enabled
+deepFilter -m DeepFilterNet --pf path/to/noisy_audio.wav
+```
+
+## Citation
+
+If you use DeepFilterNet in your work, please cite the following paper.
+
+```bibtex
+@inproceedings{schroeter2022deepfilternet,
+  title={{DeepFilterNet}: A Low Complexity Speech Enhancement Framework for Full-Band Audio based on Deep Filtering}, 
+  author = {Schröter, Hendrik and Escalante-B., Alberto N. and Rosenkranz, Tobias and Maier, Andreas},
+  booktitle={ICASSP 2022 IEEE International Conference on Acoustics, Speech and Signal Processing (ICASSP)},
+  year={2022},
+  organization={IEEE}
+}
+```

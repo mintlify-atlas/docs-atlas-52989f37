@@ -1,0 +1,131 @@
+---
+title: "DF class — STFT analysis and synthesis state"
+description: "The DF class from libdf holds stateful STFT/ISTFT buffers and ERB filterbanks. Documents all constructor parameters, analysis, synthesis, and utility methods."
+---
+
+The `DF` class is a Python binding to the stateful STFT processing loop implemented in the Rust `libDF` library. It holds the analysis and synthesis window buffers used during inference, computes ERB filterbank features, and maintains the STFT state across successive frames. In normal usage you do not instantiate `DF` directly — `init_df()` creates and configures a `DF` instance for you based on the loaded model's `config.ini`. Direct instantiation is only needed when building custom processing pipelines outside of the standard `init_df()` / `enhance()` workflow.
+
+## Constructor
+
+```python
+DF(
+    sr: int,
+    fft_size: int,
+    hop_size: int,
+    nb_bands: int,
+    min_nb_erb_freqs: Optional[int] = 1,
+)
+```
+
+### Parameters
+
+<ParamField path="sr" type="int" required>
+  Sampling rate of the audio signal, in Hz. Must match the rate the model was trained on (48000 for all standard pretrained models).
+</ParamField>
+
+<ParamField path="fft_size" type="int" required>
+  Window length used for the Fast Fourier transform, in samples. Determines the frequency resolution of the STFT.
+</ParamField>
+
+<ParamField path="hop_size" type="int" required>
+  Hop size between successive analysis windows, in samples. Also called the frame size. The overlap is `fft_size - hop_size`.
+</ParamField>
+
+<ParamField path="nb_bands" type="int" required>
+  Number of ERB (Equivalent Rectangular Bandwidth) bands used for the filterbank feature computation.
+</ParamField>
+
+<ParamField path="min_nb_erb_freqs" type="int" default="1">
+  Minimum number of FFT frequency bins assigned to each ERB band. Prevents any band from collapsing to zero bins at low frequencies.
+</ParamField>
+
+## Methods
+
+### `analysis(input: ndarray) -> ndarray`
+
+Performs STFT analysis on a time-domain signal.
+
+**Input:** 2D real-valued array of shape `[C, T]`, where `C` is the number of channels and `T` is the number of samples.
+
+**Output:** 3D complex-valued array of shape `[C, T', F]`, where `F = fft_size` and `T' = T / hop_size` (the number of STFT frames).
+
+---
+
+### `synthesis(input: ndarray) -> ndarray`
+
+Performs ISTFT synthesis to reconstruct a time-domain signal from a frequency-domain representation.
+
+**Input:** 3D complex-valued array of shape `[C, T, F]`.
+
+**Output:** 2D real-valued array of shape `[C, T]`.
+
+---
+
+### `erb_widths() -> ndarray`
+
+Returns the ERB filterbank widths as a 1D integer array of length `nb_bands`. Each element is the number of FFT bins in the corresponding ERB band. Pass this array to the `erb()` and `erb_inv()` functions in `libdf`.
+
+---
+
+### `fft_window() -> ndarray`
+
+Returns the FFT analysis window as a 1D float array of length `fft_size`.
+
+---
+
+### `sr() -> int`
+
+Returns the sampling rate the `DF` instance was configured with.
+
+---
+
+### `fft_size() -> int`
+
+Returns the FFT window length in samples.
+
+---
+
+### `hop_size() -> int`
+
+Returns the hop size (frame size) in samples.
+
+---
+
+### `nb_erb() -> int`
+
+Returns the number of ERB bands.
+
+---
+
+### `reset() -> None`
+
+Resets the internal STFT buffers to their initial state. Call this between independent audio files when reusing the same `DF` instance in a streaming context, to prevent state from one signal leaking into the next.
+
+## Custom instantiation example
+
+The following example matches the default parameter values used by DeepFilterNet3 (as defined in `DfParams` in `config.py`):
+
+```python
+from libdf import DF
+
+df_state = DF(
+    sr=48000,
+    fft_size=960,
+    hop_size=480,
+    nb_bands=32,
+    min_nb_erb_freqs=1,
+)
+
+# Perform STFT analysis on a mono audio array
+import numpy as np
+audio = np.random.randn(1, 48000).astype(np.float32)  # 1 second, mono
+spec = df_state.analysis(audio)   # shape: [1, 100, 960]
+
+# ... process spec ...
+
+reconstructed = df_state.synthesis(spec)  # shape: [1, ~48000]
+```
+
+<Note>
+  When processing multiple independent audio files with a shared `DF` instance, call `df_state.reset()` between files to clear the STFT state buffers and avoid cross-contamination between signals.
+</Note>

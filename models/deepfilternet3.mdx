@@ -1,0 +1,133 @@
+---
+title: "DeepFilterNet3: perceptually motivated speech enhancement"
+description: "DeepFilterNet3 is the default model, using perceptually motivated multi-frame filtering to deliver the highest speech quality at 48kHz."
+---
+
+DeepFilterNet3 is the default model in the DeepFilterNet framework, presented at INTERSPEECH 2023 in the paper *DeepFilterNet: Perceptually Motivated Real-Time Speech Enhancement*. It builds on the architecture of DeepFilterNet2 and introduces perceptually motivated training objectives alongside a refined multi-frame filtering stage, achieving the highest speech quality among all three pretrained models. Because it is the default, no additional configuration is required to use it — calling `init_df()` without arguments loads DeepFilterNet3 automatically.
+
+<Tip>
+  DeepFilterNet3 is the recommended choice for most use cases. It provides the best perceptual speech quality and is loaded by default.
+</Tip>
+
+## Architecture
+
+DeepFilterNet3 shares the same overall two-stage encoder-decoder structure as DeepFilterNet2 but refines several components for higher perceptual quality.
+
+**Encoder.** The encoder uses `Conv2dNormAct` layers with separable convolutions. The input convolution uses a `(3, 3)` kernel (`CONV_KERNEL_INP`) while intermediate layers use `(1, 3)` kernels (`CONV_KERNEL`). The ERB and DF pathway embeddings are combined by addition (default) or concatenation (`ENC_CONCAT`). The encoder uses a `SqueezedGRU_S` unit with `EMB_HIDDEN_DIM=256` and `EMB_NUM_LAYERS=2`, producing a compact embedding that drives both decoder stages.
+
+**ERB decoder.** The ERB decoder applies a second `SqueezedGRU_S` block (`EMB_HIDDEN_DIM=256`, `EMB_NUM_LAYERS=2`) to refine the encoder embedding before producing the gain mask. Both the encoder and decoder GRUs support optional skip connections (`EMB_GRU_SKIP_ENC`, `EMB_GRU_SKIP`).
+
+**Deep filtering decoder.** The DF decoder uses a dedicated GRU (`DF_HIDDEN_DIM=256`, `DF_NUM_LAYERS=3`) to predict complex filter coefficients for the low-frequency bins. The number of iterative passes is controlled by `DF_N_ITER` (default 1 in DeepFilterNet3, vs 2 in DeepFilterNet2). The decoder also supports a trainable post-filter (`MASK_PF`, `PF_BETA=0.02`) to apply additional perceptually motivated attenuation.
+
+**Convolution kernels.** DeepFilterNet3 adds a dedicated `CONVT_KERNEL` parameter (default `(1, 3)`) for the transposed convolution layers in the decoder, giving independent control over decoder receptive fields. Encoder linear projection uses `ENC_LINEAR_GROUPS=16` grouped linear layers for efficiency.
+
+**Local SNR estimation.** The encoder produces a local SNR estimate via a small linear head (`lsnr_fc`). This estimate drives perceptually motivated loss weighting during training. The SNR range is clipped to `[LSNR_MIN, LSNR_MAX]` (default `-15` to `35` dB). An optional `LSNR_DROPOUT` flag can randomly mask the SNR estimate during training for robustness.
+
+## Multi-frame filtering
+
+DeepFilterNet3 uses the `MultiFrameModule` from `df/multiframe.py` to perform multi-frame beamforming in the frequency domain. Rather than filtering each STFT frame independently, the module collects a window of consecutive frames (`frame_size` controlled by `DF_ORDER`, default 5) and applies a joint complex filter across them. This exploits inter-frame correlations that single-frame filtering cannot capture, particularly at low frequencies where temporal coherence is high.
+
+The signal model follows the standard multi-frame formulation: given noisy signal `x = s + n`, the module estimates filter coefficients `w` such that the enhanced signal `y = w^H x_frames` minimises `||s - y||`. The `as_windowed` utility stacks overlapping spectral frames into the required tensor shape for vectorised filter application.
+
+This approach is described in detail in the companion paper *Deep Multi-Frame Filtering for Hearing Aids* (INTERSPEECH 2023), which demonstrates its effectiveness in hearing aid processing scenarios with strong noise conditions.
+
+## ONNX deployment
+
+Two ONNX archives are distributed in the `models/` directory.
+
+| File | Description |
+|---|---|
+| `DeepFilterNet3_onnx.tar.gz` | Standard ONNX model for general-purpose deployment |
+| `DeepFilterNet3_ll_onnx.tar.gz` | Low-latency ONNX variant with reduced algorithmic delay |
+
+ONNX models run without PyTorch. Load them with any ONNX-compatible runtime such as ONNX Runtime, TensorRT, or OpenVINO.
+
+<Note>
+  The low-latency (`_ll`) variant reduces end-to-end algorithmic delay at the cost of a small reduction in perceptual quality. Use it in streaming applications where latency is the primary constraint.
+</Note>
+
+## Model parameters
+
+The following parameters are defined in `ModelParams` in `deepfilternet3.py`.
+
+| Parameter | Default | Description |
+|---|---|---|
+| `SR` | 48000 | Sampling rate in Hz |
+| `FFT_SIZE` | 960 | STFT window size in samples |
+| `HOP_SIZE` | 480 | STFT hop size in samples (50% overlap) |
+| `NB_ERB` | 32 | Number of ERB frequency bands |
+| `NB_DF` | 96 | Number of frequency bins used for deep filtering |
+| `DF_ORDER` | 5 | Deep filter order / multi-frame window size |
+| `DF_LOOKAHEAD` | 0 | Deep filter lookahead frames (0 = causal) |
+| `CONV_LOOKAHEAD` | 0 | Convolutional encoder lookahead (0 = causal) |
+| `CONV_CH` | 16 | Base number of convolutional channels |
+| `CONV_KERNEL` | `(1, 3)` | Kernel size for intermediate conv layers |
+| `CONVT_KERNEL` | `(1, 3)` | Kernel size for transposed conv layers in decoder |
+| `CONV_KERNEL_INP` | `(3, 3)` | Kernel size for input conv layer |
+| `CONV_DEPTHWISE` | True | Use depthwise-separable convolutions in encoder |
+| `CONVT_DEPTHWISE` | True | Use depthwise-separable convolutions in decoder |
+| `EMB_HIDDEN_DIM` | 256 | Hidden dimension of the embedding GRU |
+| `EMB_NUM_LAYERS` | 2 | Number of embedding GRU layers |
+| `EMB_GRU_SKIP_ENC` | `none` | Skip connection in encoder GRU (`none`, `identity`, `groupedlinear`) |
+| `EMB_GRU_SKIP` | `none` | Skip connection in decoder GRU (`none`, `identity`, `groupedlinear`) |
+| `DF_HIDDEN_DIM` | 256 | Hidden dimension of the deep filter GRU |
+| `DF_NUM_LAYERS` | 3 | Number of deep filter GRU layers |
+| `DF_N_ITER` | 1 | Number of iterative deep filtering passes |
+| `ENC_CONCAT` | False | Concatenate (vs. sum) encoder embeddings |
+| `ENC_LINEAR_GROUPS` | 16 | Number of groups in encoder linear projection |
+| `LINEAR_GROUPS` | 1 | Number of groups in other grouped linear layers |
+| `MASK_PF` | False | Enable post-filter mask |
+| `PF_BETA` | 0.02 | Post-filter beta scaling factor |
+| `LSNR_DROPOUT` | False | Randomly mask SNR estimate during training |
+
+## Usage
+
+DeepFilterNet3 is the default model. No `-m` flag or `model_base_dir` argument is needed.
+
+**Python**
+
+```python
+from df import enhance, init_df
+
+# Load the default model (DeepFilterNet3)
+model, df_state, _ = init_df()
+enhanced_audio = enhance(model, df_state, noisy_audio)
+
+# Explicit loading produces the same result
+model, df_state, _ = init_df(model_base_dir="DeepFilterNet3")
+```
+
+**CLI**
+
+```bash
+# Use DeepFilterNet3 implicitly (default)
+deepFilter path/to/noisy_audio.wav
+
+# Use DeepFilterNet3 explicitly
+deepFilter -m DeepFilterNet3 path/to/noisy_audio.wav
+
+# With post-filter for additional noise attenuation
+deepFilter --pf path/to/noisy_audio.wav
+```
+
+## Citation
+
+If you use DeepFilterNet3 in your work, please cite the main paper. If you use the multi-frame filtering functionality, also cite the companion paper.
+
+```bibtex
+@inproceedings{schroeter2023deepfilternet3,
+  title = {{DeepFilterNet}: Perceptually Motivated Real-Time Speech Enhancement},
+  author = {Schröter, Hendrik and Rosenkranz, Tobias and Escalante-B., Alberto N. and Maier, Andreas},
+  booktitle={INTERSPEECH},
+  year = {2023},
+}
+```
+
+```bibtex
+@inproceedings{schroeter2023deep_mf,
+  title = {Deep Multi-Frame Filtering for Hearing Aids},
+  author = {Schröter, Hendrik and Rosenkranz, Tobias and Escalante-B., Alberto N. and Maier, Andreas},
+  booktitle={INTERSPEECH},
+  year = {2023},
+}
+```

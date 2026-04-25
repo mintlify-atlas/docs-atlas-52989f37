@@ -1,0 +1,96 @@
+{
+  "projectType": "ai-ml",
+  "projectName": "DeepFilterNet",
+  "projectDescription": "A low-complexity, real-time speech enhancement framework for full-band 48kHz audio using deep filtering, available as a Python library, Rust CLI, and LADSPA plugin.",
+  "theme": "luma",
+  "primaryColor": "#f8c61e",
+  "lightColor": "#fbf9ec",
+  "darkColor": "#4e412f",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "installation"
+            ]
+          },
+          {
+            "group": "Usage",
+            "pages": [
+              "usage/python-api",
+              "usage/cli-tool",
+              "usage/ladspa-plugin"
+            ]
+          },
+          {
+            "group": "Training",
+            "pages": [
+              "training/dataset-preparation",
+              "training/training-guide",
+              "training/configuration"
+            ]
+          },
+          {
+            "group": "Models",
+            "pages": [
+              "models/overview",
+              "models/deepfilternet",
+              "models/deepfilternet2",
+              "models/deepfilternet3"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Python API",
+            "pages": [
+              "api/enhance",
+              "api/init-df",
+              "api/df-state",
+              "api/libdf"
+            ]
+          },
+          {
+            "group": "Rust / CLI",
+            "pages": [
+              "api/deep-filter-cli",
+              "api/libdf-rust"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Real-time full-band (48kHz) speech enhancement",
+    "Low complexity deep filtering algorithm",
+    "Pre-trained models: DeepFilterNet, DeepFilterNet2, DeepFilterNet3",
+    "Python PyPI package (deepfilternet) with PyTorch backend",
+    "Pre-compiled Rust CLI binary (deep-filter) with no Python dependency",
+    "LADSPA plugin for PipeWire real-time microphone noise suppression",
+    "ONNX export support for embedded/edge device deployment",
+    "Multi-frame filtering support for hearing aid applications"
+  ],
+  "publicApiSurface": [
+    "enhance(model, df_state, audio, pad, atten_lim_db) -> Tensor",
+    "init_df(model_base_dir, post_filter, log_level, epoch) -> (model, df_state, suffix, epoch)",
+    "DF(sr, fft_size, hop_size, nb_bands, min_nb_erb_freqs)",
+    "DF.analysis(input: ndarray) -> ndarray",
+    "DF.synthesis(input: ndarray) -> ndarray",
+    "erb(input, erb_fb, db) -> ndarray",
+    "erb_norm(erb, alpha, state) -> ndarray",
+    "unit_norm(spec, alpha, state) -> ndarray",
+    "deepFilter CLI: deep-filter [OPTIONS] [FILES]...",
+    "deepFilter Python CLI: deepFilter [OPTIONS] [FILES]...",
+    "train.py data_config_file data_dir base_dir",
+    "prepare_data.py type audio_files hdf5_db"
+  ]
+}

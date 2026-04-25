@@ -1,0 +1,191 @@
+---
+title: "deep-filter and deepFilter CLI reference"
+description: "Complete flag reference for the deep-filter Rust binary and the deepFilter Python CLI, covering every option for batch WAV audio noise suppression."
+---
+
+There are two command-line tools — `deep-filter` (pre-compiled Rust binary, no Python needed) and `deepFilter` (Python CLI installed with pip). Both suppress noise in WAV files but have slightly different flag sets.
+
+<Warning>
+  The Rust `deep-filter` binary requires 48kHz WAV input. The Python `deepFilter` handles resampling automatically.
+</Warning>
+
+## deep-filter (Rust)
+
+Download a pre-compiled binary from the [release page](https://github.com/Rikorose/DeepFilterNet/releases/). The `deep-filter` binary runs ONNX inference via the `tract` crate — no Python or PyTorch installation required.
+
+**Synopsis**
+
+```bash
+deep-filter [OPTIONS] [FILES]...
+```
+
+### Flags
+
+<ParamField path="FILES" type="string[]">
+  One or more input WAV files to enhance. Files must be 48kHz WAV.
+</ParamField>
+
+<ParamField path="-D, --compensate-delay" type="boolean">
+  Compensate for the algorithmic delay introduced by the real-time STFT/ISTFT implementation and model lookahead. When enabled, the output is trimmed and padded so that it aligns with the original input.
+</ParamField>
+
+<ParamField path="-h, --help" type="boolean">
+  Print help information and exit.
+</ParamField>
+
+<ParamField path="-m, --model <MODEL>" type="string">
+  Path to a model tar.gz file. Required when the binary was not compiled with a bundled default model. Pre-built release binaries include a bundled model and do not require this flag.
+</ParamField>
+
+<ParamField path="-o, --out-dir <OUT_DIR>" type="string" default="out">
+  Output directory where enhanced WAV files are written. The directory is created if it does not exist.
+</ParamField>
+
+<ParamField path="--pf" type="boolean">
+  Enable the post-filter, which slightly over-attenuates very noisy sections for a cleaner result at the cost of some speech naturalness.
+</ParamField>
+
+<ParamField path="-v, --verbose" type="boolean">
+  Increase logging verbosity. Pass multiple times (e.g. `-vv`) to raise the level further (Warn → Info → Debug → Trace).
+</ParamField>
+
+<ParamField path="-V, --version" type="boolean">
+  Print the binary version and exit.
+</ParamField>
+
+<ParamField path="--pf-beta" type="float" default="0.02">
+  Post-filter beta strength. Higher values produce stronger attenuation. Only applies when `--pf` is enabled.
+</ParamField>
+
+<ParamField path="--atten-lim-db" type="float" default="100.0">
+  Attenuation limit in dB. A value of `100` means effectively unlimited suppression. A value of `0` means no noise reduction. Mixes the enhanced signal with the original to cap suppression.
+</ParamField>
+
+<ParamField path="--min-db-thresh" type="float" default="-15.0">
+  Minimum local SNR threshold in dB. Frames with SNR below this value skip the decoder DNN for efficiency.
+</ParamField>
+
+<ParamField path="--max-db-erb-thresh" type="float" default="35.0">
+  Maximum local SNR threshold in dB for running the ERB decoder. Frames above this are considered clean and bypass ERB decoding.
+</ParamField>
+
+<ParamField path="--max-db-df-thresh" type="float" default="35.0">
+  Maximum local SNR threshold in dB for running the DF decoder. Frames above this bypass the deep filtering stage.
+</ParamField>
+
+<ParamField path="--reduce-mask" type="integer" default="1">
+  Mask reduction method for multi-channel audio. `1` = max, `2` = mean.
+</ParamField>
+
+### Examples
+
+```bash
+# Basic usage
+deep-filter noisy_audio.wav
+
+# Specify output directory
+deep-filter -o enhanced/ noisy_audio.wav
+
+# Use a specific model
+deep-filter -m DeepFilterNet2 noisy_audio.wav
+
+# Enable postfilter
+deep-filter --pf noisy_audio.wav
+
+# Process multiple files
+deep-filter audio1.wav audio2.wav audio3.wav
+```
+
+---
+
+## deepFilter (Python)
+
+Install via pip: `pip install deepfilternet`. The Python CLI internally uses PyTorch and supports GPU inference. It resamples input audio to 48kHz automatically, so any sample rate is accepted.
+
+**Synopsis**
+
+```bash
+deepFilter [OPTIONS] [FILES]...
+```
+
+### Flags
+
+<ParamField path="noisy_audio_files" type="string[]">
+  One or more WAV files to enhance. Mutually exclusive with `--noisy-dir`.
+</ParamField>
+
+<ParamField path="--model-base-dir, -m <MODEL_BASE_DIR>" type="string" default="DeepFilterNet3">
+  Model directory containing checkpoints and a `config.ini`, or a pretrained model name. Accepted names: `DeepFilterNet`, `DeepFilterNet2`, `DeepFilterNet3`. The model is downloaded to the cache directory on first use.
+</ParamField>
+
+<ParamField path="--pf" type="boolean">
+  Post-filter that slightly over-attenuates very noisy sections for additional noise reduction.
+</ParamField>
+
+<ParamField path="--output-dir, -o <OUTPUT_DIR>" type="string">
+  Directory where enhanced audio files are written. Defaults to the current directory if not specified.
+</ParamField>
+
+<ParamField path="--log-level <LOG_LEVEL>" type="string" default="INFO">
+  Logger verbosity level. Accepted values: `debug`, `info`, `error`, `none`.
+</ParamField>
+
+<ParamField path="--debug, -d" type="boolean">
+  Shorthand for `--log-level DEBUG`.
+</ParamField>
+
+<ParamField path="--epoch, -e <EPOCH>" type="string" default="best">
+  Checkpoint epoch to load. Accepted values: `best`, `latest`, or an integer epoch number.
+</ParamField>
+
+<ParamField path="--no-delay-compensation" type="boolean">
+  Disable STFT delay padding. By default, padding is added to compensate for the algorithmic delay of the real-time STFT/ISTFT loop. Pass this flag to skip it.
+</ParamField>
+
+<ParamField path="--atten-lim, -a <ATTEN_LIM>" type="integer">
+  Attenuation limit in dB. Limits noise suppression by mixing the enhanced signal back with the original. For example, `12` suppresses at most 12 dB and preserves the remaining noise. Omit to apply full suppression.
+</ParamField>
+
+<ParamField path="--noisy-dir, -i <NOISY_DIR>" type="string">
+  Input directory of noisy audio files. All files in the directory are processed. Mutually exclusive with positional `noisy_audio_files`.
+</ParamField>
+
+<ParamField path="--no-suffix" type="boolean">
+  Do not append the model name as a suffix to output file names. By default, output files are named `<original>_<ModelName>.wav`.
+</ParamField>
+
+<ParamField path="--no-df-stage" type="boolean">
+  Skip the deep filtering stage and apply only the ERB mask. This reduces computation at the cost of some audio quality.
+</ParamField>
+
+<ParamField path="-v, --version" type="boolean">
+  Print the DeepFilterNet version and exit.
+</ParamField>
+
+### Examples
+
+```bash
+# Basic usage
+deepFilter noisy_audio.wav
+
+# Process directory of files
+deepFilter -i noisy_recordings/
+
+# Use DeepFilterNet (original model)
+deepFilter -m DeepFilterNet noisy_audio.wav
+
+# Limit attenuation to 12 dB
+deepFilter -a 12 noisy_audio.wav
+
+# Debug mode
+deepFilter --debug noisy_audio.wav
+```
+
+---
+
+## Exit codes
+
+| Code | Meaning |
+|------|---------|
+| `0`  | Success — all files processed without errors. |
+| `1`  | Error — a checkpoint was not found, an input file was missing, or an invalid argument combination was supplied. |

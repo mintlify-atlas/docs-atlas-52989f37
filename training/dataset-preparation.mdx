@@ -1,0 +1,213 @@
+---
+title: "Prepare datasets for DeepFilterNet training"
+description: "Create HDF5 datasets from speech, noise, and room impulse response audio files and organize them with a dataset configuration JSON for training."
+---
+
+Training DeepFilterNet requires three categories of audio data—clean speech, background noise, and room impulse responses (RIRs)—each stored in HDF5 format. The `prepare_data.py` script converts directories of `.wav` files into individual HDF5 databases, which you then reference from a single `dataset.cfg` JSON file that the training script reads. You need one HDF5 file per data type per split (train, valid, test), giving you at least nine files for a typical setup.
+
+<Note>
+Training is only supported on Linux. The framework runs on Linux, macOS, and Windows for inference, but the data loading pipeline used during training is Linux-only.
+</Note>
+
+## Prerequisites
+
+Install the additional Python dependencies required for dataset creation:
+
+```bash
+pip install h5py librosa soundfile
+```
+
+For training with the full data loading pipeline, install the `deepfilternet` package with the `train` extra:
+
+```bash
+pip install deepfilternet[train]
+```
+
+If you are building from source, you also need the HDF5 C headers (for example `libhdf5-dev` on Ubuntu) before compiling `pyDF-data`:
+
+```bash
+maturin develop --release -m pyDF-data/Cargo.toml
+```
+
+## Supported audio types
+
+DeepFilterNet uses three distinct categories of audio data during training:
+
+- **speech** — Clean speech recordings. The model learns to preserve these signals. Use large corpora such as LibriSpeech or DNS Challenge clean speech.
+- **noise** — Background noise recordings without speech. The model learns to suppress these. Use datasets such as DEMAND or the DNS Challenge noise set.
+- **rir** — Room Impulse Responses. Short convolution filters that simulate acoustic environments. Used to augment speech with realistic reverberation during training. The probability of applying reverberation is controlled by the `p_reverb` config option.
+
+Each type is written to its own HDF5 file and referenced separately in the dataset configuration.
+
+## Creating HDF5 datasets
+
+The `prepare_data.py` script reads a plain-text file containing one audio file path per line and writes a single HDF5 database.
+
+### Usage
+
+```
+python df/scripts/prepare_data.py [OPTIONS] type audio_files hdf5_db
+```
+
+### Positional arguments
+
+| Argument | Description |
+|---|---|
+| `type` | Dataset type: one of `speech`, `noise`, or `rir` |
+| `audio_files` | Path to a text file listing `.wav` file paths, one per line |
+| `hdf5_db` | Output path for the HDF5 file (`.hdf5` extension added automatically if omitted) |
+
+### Optional flags
+
+| Flag | Default | Description |
+|---|---|---|
+| `--sr` | `48000` | Target sample rate. Files are resampled automatically if they differ. |
+| `--num_workers` | `4` | Number of parallel worker processes for reading and encoding audio. |
+| `--max_freq` | `-1` (sr/2) | Upper frequency limit in Hz. Frequencies above this are ignored during loss computation. Useful for upsampled signals that carry no real content above a certain frequency. |
+| `--dtype` | `int16` | Storage dtype for audio samples. Either `int16` or `float32`. |
+| `--codec` | `pcm` | Encoding codec. One of `pcm`, `flac`, or `vorbis`. |
+| `--mono` | — | Mix down multi-channel audio to mono before storing. |
+| `--compression` | `None` | HDF5 dataset compression filter (e.g. `gzip`). |
+
+### Examples
+
+Prepare a speech training set at 48 kHz:
+
+```bash
+python df/scripts/prepare_data.py --sr 48000 speech training_speech.txt TRAIN_SET_SPEECH.hdf5
+```
+
+Prepare a noise validation set:
+
+```bash
+python df/scripts/prepare_data.py --sr 48000 noise valid_noise.txt VALID_SET_NOISE.hdf5
+```
+
+Prepare an RIR dataset with FLAC compression:
+
+```bash
+python df/scripts/prepare_data.py --sr 48000 --codec flac rir rir_files.txt TRAIN_SET_RIR.hdf5
+```
+
+The text file passed as `audio_files` should contain absolute or relative paths to `.wav` files, one per line:
+
+```
+/data/speech/train/speaker001/utt001.wav
+/data/speech/train/speaker001/utt002.wav
+/data/speech/train/speaker002/utt001.wav
+```
+
+Place all generated `.hdf5` files in a single data directory. The training script expects every file referenced in the dataset config to reside in that directory.
+
+## Dataset configuration file
+
+The dataset configuration is a JSON file (conventionally named `dataset.cfg`) that tells the training script which HDF5 files to use for each split and how to sample from them.
+
+Each split (`train`, `valid`, `test`) contains a list of `[filename, sampling_factor]` pairs:
+
+- **filename** — The name of the HDF5 file (relative to the data directory).
+- **sampling_factor** — A float that controls over- or undersampling of that dataset. A value of `1.0` uses the dataset as-is. A value of `2.0` doubles the effective size by sampling each example twice as often. Use oversampling to emphasize smaller or domain-specific datasets without duplicating files on disk.
+
+```json
+{
+  "train": [
+    [
+      "TRAIN_SET_SPEECH.hdf5",
+      1.0
+    ],
+    [
+      "TRAIN_SET_NOISE.hdf5",
+      1.0
+    ],
+    [
+      "TRAIN_SET_RIR.hdf5",
+      1.0
+    ]
+  ],
+  "valid": [
+    [
+      "VALID_SET_SPEECH.hdf5",
+      1.0
+    ],
+    [
+      "VALID_SET_NOISE.hdf5",
+      1.0
+    ],
+    [
+      "VALID_SET_RIR.hdf5",
+      1.0
+    ]
+  ],
+  "test": [
+    [
+      "TEST_SET_SPEECH.hdf5",
+      1.0
+    ],
+    [
+      "TEST_SET_NOISE.hdf5",
+      1.0
+    ],
+    [
+      "TEST_SET_RIR.hdf5",
+      1.0
+    ]
+  ]
+}
+```
+
+You can include multiple speech or noise datasets in the same split. For example, if you have a specialized dataset of transient noises and want to increase its contribution without changing the other datasets, set its sampling factor above `1.0`:
+
+```json
+"train": [
+  ["TRAIN_SET_SPEECH.hdf5", 1.0],
+  ["TRAIN_SET_NOISE.hdf5", 1.0],
+  ["TRAIN_SET_NOISE_TRANSIENT.hdf5", 2.0],
+  ["TRAIN_SET_RIR.hdf5", 1.0]
+]
+```
+
+## Full preparation workflow
+
+<Steps>
+  <Step title="Collect audio files">
+    Gather your speech, noise, and RIR recordings as `.wav` files. Create one text file per dataset split and type, listing the full path to each audio file on a separate line.
+  </Step>
+  <Step title="Install dependencies">
+    Install the required Python packages:
+
+    ```bash
+    pip install h5py librosa soundfile
+    pip install deepfilternet[train]
+    ```
+  </Step>
+  <Step title="Run prepare_data.py for each split and type">
+    Run `prepare_data.py` once for every combination of split and audio type. At minimum this is nine invocations (train/valid/test × speech/noise/rir):
+
+    ```bash
+    cd path/to/DeepFilterNet/DeepFilterNet
+
+    python df/scripts/prepare_data.py --sr 48000 speech train_speech.txt TRAIN_SET_SPEECH.hdf5
+    python df/scripts/prepare_data.py --sr 48000 noise  train_noise.txt  TRAIN_SET_NOISE.hdf5
+    python df/scripts/prepare_data.py --sr 48000 rir    train_rir.txt    TRAIN_SET_RIR.hdf5
+
+    python df/scripts/prepare_data.py --sr 48000 speech valid_speech.txt VALID_SET_SPEECH.hdf5
+    python df/scripts/prepare_data.py --sr 48000 noise  valid_noise.txt  VALID_SET_NOISE.hdf5
+    python df/scripts/prepare_data.py --sr 48000 rir    valid_rir.txt    VALID_SET_RIR.hdf5
+
+    python df/scripts/prepare_data.py --sr 48000 speech test_speech.txt TEST_SET_SPEECH.hdf5
+    python df/scripts/prepare_data.py --sr 48000 noise  test_noise.txt  TEST_SET_NOISE.hdf5
+    python df/scripts/prepare_data.py --sr 48000 rir    test_rir.txt    TEST_SET_RIR.hdf5
+    ```
+  </Step>
+  <Step title="Move all HDF5 files into one data directory">
+    Place every `.hdf5` file into a single directory. The training script reads all datasets from this directory:
+
+    ```bash
+    mkdir -p /path/to/data_dir
+    mv *.hdf5 /path/to/data_dir/
+    ```
+  </Step>
+  <Step title="Write dataset.cfg">
+    Create the `dataset.cfg` JSON file using the format shown above, referencing the filenames (not full paths) of each HDF5 file. Pass the path to this file when starting training.
+  </Step>
+</Steps>

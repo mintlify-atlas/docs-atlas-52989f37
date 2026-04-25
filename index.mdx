@@ -1,133 +1,69 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
-icon: 'star'
+title: "DeepFilterNet: Real-Time Speech Enhancement"
+description: "Low-complexity noise suppression for full-band 48kHz audio using deep filtering. Available as a Python library, Rust CLI, and LADSPA plugin."
 ---
 
-## Setting up
+DeepFilterNet is an open-source speech enhancement framework that removes background noise from audio in real time. It supports full-band 48kHz audio and ships as a Python package with PyTorch, a pre-compiled Rust binary requiring no Python dependencies, and a LADSPA plugin for PipeWire virtual microphone integration.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Enhance your first audio file in under two minutes using pip or the pre-built binary.
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Installation" icon="download" href="/installation">
+    Detailed setup instructions for Python, Rust, and manual builds from source.
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Python API" icon="python" href="/usage/python-api">
+    Use DeepFilterNet in your Python scripts with the `enhance` and `init_df` functions.
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="CLI Tool" icon="terminal" href="/usage/cli-tool">
+    Run the `deep-filter` binary to enhance WAV files without any Python dependencies.
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## What DeepFilterNet does
 
-Everything you need to create world-class documentation.
+DeepFilterNet uses a two-stage deep neural network to suppress noise while preserving speech quality:
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+1. **ERB-domain filtering** — A coarse noise reduction stage using Equivalent Rectangular Bandwidth (ERB) features across 32 bands
+2. **Deep filtering** — A fine-grained complex spectral filtering stage applied to the first 96 frequency bins for high-quality speech reconstruction
 
-## Make your content agent ready
+The result is perceptually natural speech enhancement with a real-time factor well below 1.0 on modern hardware.
 
-Make your docs work for humans and AI agents alike.
+## Choose your interface
 
-<Columns cols={2}>
-  <Card
-    title="Prompt component"
-    icon="robot"
-    href="/agent-ready/prompt"
-  >
-    Embed shareable AI prompts readers can copy or open in Cursor.
+<CardGroup cols={3}>
+  <Card title="Python Library" icon="cube" href="/usage/python-api">
+    `pip install deepfilternet` — GPU-accelerated with PyTorch, ideal for batch processing and integration into ML pipelines.
   </Card>
-  <Card
-    title="Visibility"
-    icon="eye"
-    href="/agent-ready/visibility"
-  >
-    Show different content to humans and agents reading your docs.
+  <Card title="Rust CLI" icon="bolt" href="/usage/cli-tool">
+    Single binary download, no Python needed. Process WAV files directly on Linux, macOS, and Windows.
   </Card>
-  <Card
-    title="Contextual menu"
-    icon="bolt"
-    href="/agent-ready/contextual"
-  >
-    Give readers one-click access to Claude, ChatGPT, Cursor, and more.
+  <Card title="LADSPA Plugin" icon="microphone" href="/usage/ladspa-plugin">
+    Real-time noise suppression on your microphone via PipeWire. Works with any VoIP app.
   </Card>
-  <Card
-    title="AI coding tools"
-    icon="wand-magic-sparkles"
-    href="/ai-tools/claude-code"
-  >
-    Set up Claude Code, Cursor, or Windsurf with Mintlify's skill.
-  </Card>
-</Columns>
+</CardGroup>
 
-## Need inspiration?
+## Pretrained models
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+<CardGroup cols={3}>
+  <Card title="DeepFilterNet" icon="brain" href="/models/deepfilternet">
+    The original model. Balanced quality and speed for full-band speech enhancement.
+  </Card>
+  <Card title="DeepFilterNet2" icon="brain" href="/models/deepfilternet2">
+    Improved for embedded and real-time use on low-power devices.
+  </Card>
+  <Card title="DeepFilterNet3" icon="brain" href="/models/deepfilternet3">
+    Perceptually motivated architecture with the highest quality output. Default model.
+  </Card>
+</CardGroup>
+
+## API Reference
+
+<CardGroup cols={2}>
+  <Card title="Python API Reference" icon="code" href="/api/enhance">
+    Full documentation for `enhance`, `init_df`, the `DF` class, and `libdf` functions.
+  </Card>
+  <Card title="CLI Reference" icon="rectangle-terminal" href="/api/deep-filter-cli">
+    All flags and options for the `deep-filter` and `deepFilter` command-line tools.
+  </Card>
+</CardGroup>

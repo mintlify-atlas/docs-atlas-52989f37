@@ -1,0 +1,152 @@
+---
+title: "Enhance audio files with the CLI tools"
+description: "Use the Rust deep-filter binary or the Python deepFilter command to suppress noise in WAV files. Covers all flags, defaults, and common workflows."
+---
+
+DeepFilterNet ships two command-line tools for enhancing audio files without writing any code. The Rust `deep-filter` binary is a self-contained executable with no Python dependency — ideal for automated pipelines and embedded environments. The Python `deepFilter` command is installed alongside the `deepfilternet` pip package and offers additional options such as custom model loading, attenuation limits, and GPU inference via PyTorch.
+
+## deep-filter (Rust binary)
+
+Download the pre-compiled binary from the [GitHub releases page](https://github.com/Rikorose/DeepFilterNet/releases/) (look for assets named `deep-filter`). The binary requires no runtime dependencies.
+
+<Warning>
+The Rust `deep-filter` binary only accepts WAV files sampled at **48 kHz**. Files at other sample rates must be resampled before processing. For arbitrary input formats and automatic resampling, use the Python `deepFilter` command instead.
+</Warning>
+
+**Basic usage:**
+
+```bash
+deep-filter audio-file.wav
+deep-filter [OPTIONS] [FILES]...
+```
+
+**Flags:**
+
+| Flag | Description |
+|---|---|
+| `-D, --compensate-delay` | Compensate the algorithmic delay introduced by the STFT and model lookahead. |
+| `-h, --help` | Print help information. |
+| `-m, --model <MODEL>` | Path to a model `.tar.gz` file or a model name. Required when no default model was compiled into the binary. Pre-built release binaries bundle a default model. |
+| `-o, --out-dir <OUT_DIR>` | Output directory for enhanced files. Defaults to `out`. |
+| `--pf` | Enable the post-filter for extra attenuation of very noisy sections. |
+| `-v, --verbose` | Increase logging verbosity. |
+| `-V, --version` | Print version information. |
+
+**Examples:**
+
+```bash
+# Enhance a single file; output goes to ./out/
+deep-filter recording.wav
+
+# Write output to a specific directory
+deep-filter -o enhanced/ recording.wav
+
+# Use a custom model and enable the post-filter
+deep-filter -m /path/to/model.tar.gz --pf recording.wav
+
+# Compensate for STFT delay (zero-pads output to match input length)
+deep-filter -D recording.wav
+
+# Enhance multiple files at once
+deep-filter -o enhanced/ file1.wav file2.wav file3.wav
+```
+
+## deepFilter (Python CLI)
+
+The `deepFilter` command is installed automatically when you run `pip install deepfilternet`. It uses the PyTorch backend, supports GPU inference, and can load any of the three pretrained model checkpoints.
+
+**Basic usage:**
+
+```bash
+deepFilter path/to/noisy_audio.wav
+deepFilter [OPTIONS] [NOISY_AUDIO_FILES]...
+```
+
+**Flags:**
+
+| Flag | Default | Description |
+|---|---|---|
+| `--model-base-dir / -m <DIR>` | `DeepFilterNet3` | Model directory or pretrained model name (`DeepFilterNet`, `DeepFilterNet2`, `DeepFilterNet3`). |
+| `--pf` | off | Enable the post-filter for slight extra noise suppression in heavily noisy sections. |
+| `--output-dir / -o <DIR>` | current directory | Directory to write enhanced audio files into. |
+| `--log-level <LEVEL>` | `INFO` | Logging verbosity. One of `debug`, `info`, `error`, `none`. |
+| `--debug / -d` | off | Shorthand for `--log-level DEBUG`. |
+| `--epoch / -e <EPOCH>` | `best` | Checkpoint epoch to load. One of `best`, `latest`, or an integer. |
+| `--no-delay-compensation` | off | Skip zero-padding that compensates for the STFT/ISTFT algorithmic delay. |
+| `--atten-lim / -a <DB>` | off | Attenuation limit in dB. Mixes enhanced and noisy signal to cap the amount of suppression. |
+| `--noisy-dir / -i <DIR>` | — | Process all files in a directory instead of listing files individually. |
+| `--no-suffix` | off | Do not append the model name as a suffix to output filenames. |
+| `--no-df-stage` | off | Disable the deep filtering stage; runs mask-only mode. |
+
+**Examples:**
+
+```bash
+# Enhance with the default model (DeepFilterNet3)
+deepFilter noisy.wav
+
+# Enhance with DeepFilterNet (v1)
+deepFilter -m DeepFilterNet noisy.wav
+
+# Enhance with DeepFilterNet2 and write to a specific directory
+deepFilter -m DeepFilterNet2 -o enhanced/ noisy.wav
+
+# Enhance with DeepFilterNet3, post-filter enabled, output to enhanced/
+deepFilter -m DeepFilterNet3 --pf -o enhanced/ noisy.wav
+
+# Enable debug logging
+deepFilter --debug noisy.wav
+# or equivalently:
+deepFilter --log-level debug noisy.wav
+```
+
+## Common workflows
+
+**Batch processing a folder of files:**
+
+```bash
+# Python CLI — process an entire directory
+deepFilter -i /path/to/noisy_recordings/ -o /path/to/enhanced/
+
+# Rust binary — glob expansion
+deep-filter -o out/ /path/to/noisy_recordings/*.wav
+```
+
+**Choosing a model:**
+
+<CodeGroup>
+
+```bash DeepFilterNet
+deepFilter -m DeepFilterNet recording.wav
+```
+
+```bash DeepFilterNet2
+deepFilter -m DeepFilterNet2 recording.wav
+```
+
+```bash DeepFilterNet3
+deepFilter -m DeepFilterNet3 recording.wav
+```
+
+</CodeGroup>
+
+**Setting an attenuation limit:**
+
+Use `--atten-lim` when you want to reduce noise without removing it entirely — for example, to preserve background ambience in a podcast recording:
+
+```bash
+# Suppress at most 12 dB of noise (light reduction)
+deepFilter -a 12 interview.wav
+
+# Suppress at most 24 dB of noise (moderate reduction)
+deepFilter -a 24 interview.wav
+```
+
+**Loading a specific checkpoint epoch:**
+
+```bash
+# Load the latest checkpoint instead of the best
+deepFilter -e latest noisy.wav
+
+# Load checkpoint from epoch 50
+deepFilter -e 50 noisy.wav
+```

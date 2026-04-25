@@ -1,0 +1,153 @@
+---
+title: "DeepFilterNet training configuration reference"
+description: "Reference for all parameters in config.ini, covering signal processing, model architecture, and training settings for DeepFilterNet and DeepFilterNet3."
+---
+
+DeepFilterNet uses an INI-format configuration file named `config.ini` stored in the model's base directory. When training starts, the script loads this file if present; if not, it creates one populated entirely with defaults. As training progresses, any parameter that was resolved from a default is written back into the file, so `config.ini` always reflects the full active configuration after the first epoch. Parameters can also be overridden by setting the corresponding environment variable in uppercase (e.g. `export SR=16000`).
+
+<Note>
+The easiest way to start from a known-good configuration is to copy `DeepFilterNet/pretrained_models/DeepFilterNet/config.ini` into your `base_dir` and adjust only the parameters you need to change.
+</Note>
+
+## `[DF]` signal processing parameters
+
+These parameters define the core STFT and frequency-domain settings shared by the data pipeline and the model. Changing them affects both the feature extraction and the model's expected input/output shape, so they must be consistent between dataset preparation and training.
+
+| Parameter | Default | Description |
+|---|---|---|
+| `SR` | `48000` | Sampling rate in Hz. All audio is resampled to this rate during dataset creation. |
+| `FFT_SIZE` | `960` | FFT window length in samples. At 48 kHz this gives a 20 ms analysis window. |
+| `HOP_SIZE` | `480` | STFT hop size in samples. At 48 kHz this gives 10 ms frame shifts. |
+| `NB_ERB` | `32` | Number of ERB (Equivalent Rectangular Bandwidth) bands used for the mask pathway. |
+| `NB_DF` | `96` | Number of frequency bins processed by the deep filtering pathway. Deep filtering is applied to bins 0 through `NB_DF - 1`. |
+| `NORM_TAU` | `1` | Time constant for the exponential moving average used to normalize ERB and complex features. |
+| `LSNR_MAX` | `35` | Upper clipping limit for the local SNR target (dB). Frames with SNR above this value are treated as fully clean. |
+| `LSNR_MIN` | `-15` | Lower clipping limit for the local SNR target (dB). Frames with SNR below this value are treated as fully noisy. |
+| `MIN_NB_ERB_FREQS` | `2` | Minimum number of FFT frequency bins per ERB band. Controls ERB filterbank resolution at low frequencies. |
+| `DF_ORDER` | `5` | Order of the deep filtering operation, i.e. the number of complex filter taps applied per frequency bin. |
+| `DF_LOOKAHEAD` | `0` | Number of future frames the deep filter is allowed to use. Set to `0` for strict causal (real-time) operation. |
+| `PAD_MODE` | `input` | Where lookahead padding is applied. `input` pads the input feature sequence before the model; `output` pads the output spectrogram after the model. |
+
+Example `[DF]` section:
+
+```ini
+[DF]
+sr = 48000
+fft_size = 960
+hop_size = 480
+nb_erb = 32
+nb_df = 96
+norm_tau = 1
+lsnr_max = 35
+lsnr_min = -15
+min_nb_erb_freqs = 2
+df_order = 5
+df_lookahead = 0
+pad_mode = input
+```
+
+## `[deepfilternet]` model parameters
+
+These parameters control the architecture of the DeepFilterNet model (used by both DeepFilterNet2 and DeepFilterNet3). They are read by the `ModelParams` class in `deepfilternet3.py` and `deepfilternet2.py`.
+
+| Parameter | Default | Description |
+|---|---|---|
+| `CONV_LOOKAHEAD` | `0` | Causal lookahead for the convolutional encoder layers, in frames. `0` means fully causal convolutions. |
+| `CONV_CH` | `16` | Number of output channels in the encoder convolutional layers. |
+| `CONV_DEPTHWISE` | `True` | Whether to use depthwise-separable convolutions in the encoder. Reduces parameter count and computation. |
+| `CONVT_DEPTHWISE` | `True` | Whether to use depthwise-separable convolutions in the transposed (decoder) convolutional layers. |
+| `CONV_KERNEL` | `1, 3` | Kernel size (time × frequency) for the main encoder convolution layers. |
+| `CONVT_KERNEL` | `1, 3` | Kernel size for the transposed convolution layers in the decoder (DeepFilterNet3 only). |
+| `CONV_KERNEL_INP` | `3, 3` | Kernel size for the first (input) convolutional layer of the encoder. |
+| `EMB_HIDDEN_DIM` | `256` | Hidden dimension of the GRU in the embedding (bottleneck) pathway. |
+| `EMB_NUM_LAYERS` | `2` | Number of stacked GRU layers in the embedding pathway. |
+| `EMB_GRU_SKIP` | `none` | Skip connection type for the embedding GRU. One of `none`, `identity`, or `groupedlinear`. |
+| `EMB_GRU_SKIP_ENC` | `none` | Skip connection type for the encoder-side embedding GRU (DeepFilterNet3 only). |
+| `DF_HIDDEN_DIM` | `256` | Hidden dimension of the GRU in the deep filtering pathway. |
+| `DF_NUM_LAYERS` | `3` | Number of stacked GRU layers in the deep filtering pathway. |
+| `DF_N_ITER` | `1` | Number of iterative deep filtering refinement steps (DeepFilterNet3 default). DeepFilterNet2 defaults to `2`. |
+| `DF_GRU_SKIP` | `none` | Skip connection type for the deep filtering GRU. |
+| `DF_PATHWAY_KERNEL_SIZE_T` | `1` | Temporal kernel size for the convolutional projection in the deep filtering pathway. |
+| `ENC_CONCAT` | `False` | If `True`, concatenate ERB and DF encoder features; if `False`, add them elementwise. |
+| `LINEAR_GROUPS` | `1` | Number of groups for grouped linear layers in the bottleneck. |
+| `ENC_LINEAR_GROUPS` | `16` | Number of groups for the grouped linear projection that maps DF encoder features into the embedding dimension (DeepFilterNet3 only). |
+| `MASK_PF` | `False` | Enable the post-filter mask. Slightly over-attenuates very noisy regions when enabled. |
+| `PF_BETA` | `0.02` | Strength parameter for the post-filter (DeepFilterNet3 only). |
+| `LSNR_DROPOUT` | `False` | If `True`, randomly drops the local SNR input to the model during training for robustness (DeepFilterNet3 only). |
+
+Example `[deepfilternet]` section:
+
+```ini
+[deepfilternet]
+conv_lookahead = 0
+conv_ch = 16
+conv_depthwise = true
+convt_depthwise = true
+conv_kernel = 1, 3
+convt_kernel = 1, 3
+conv_kernel_inp = 3, 3
+emb_hidden_dim = 256
+emb_num_layers = 2
+emb_gru_skip = none
+df_hidden_dim = 256
+df_num_layers = 3
+df_n_iter = 1
+enc_concat = false
+linear_groups = 1
+mask_pf = false
+```
+
+## `[train]` parameters
+
+These parameters control the training loop itself: which model architecture to use, batch sizes, number of epochs, data augmentation probabilities, and learning rate schedule settings.
+
+| Parameter | Default | Description |
+|---|---|---|
+| `MODEL` | `deepfilternet3` | Model architecture to train. Supported values: `deepfilternet3`, `deepfilternet2`, `deepfilternet`. |
+| `SEED` | `42` | Random seed for reproducibility. |
+| `BATCH_SIZE` | `1` | Training batch size. Increase based on available GPU memory. |
+| `BATCH_SIZE_EVAL` | `0` | Validation batch size. If `0`, uses the same value as `BATCH_SIZE`. |
+| `MAX_EPOCHS` | `10` | Total number of training epochs. |
+| `NUM_WORKERS` | `4` | Number of data loading worker processes. |
+| `MAX_SAMPLE_LEN_S` | `5.0` | Maximum audio clip length in seconds. Longer clips are truncated. |
+| `GLOBAL_DS_SAMPLING_F` | `1.0` | Global scaling factor applied on top of per-dataset sampling factors. |
+| `MASK_ONLY` | `False` | If `True`, train only the ERB mask pathway and freeze the deep filtering pathway. |
+| `DF_ONLY` | `False` | If `True`, train only the deep filtering pathway and freeze the mask pathway. |
+
+Example `[train]` section:
+
+```ini
+[train]
+model = deepfilternet3
+seed = 42
+batch_size = 8
+batch_size_eval = 8
+max_epochs = 100
+num_workers = 4
+max_sample_len_s = 5.0
+```
+
+## `[distortion]` augmentation parameters
+
+These parameters control data augmentation probabilities applied by the data loader during training.
+
+| Parameter | Default | Description |
+|---|---|---|
+| `p_reverb` | `0.2` | Probability of convolving speech with a room impulse response during each batch. |
+| `p_bandwidth_ext` | `0.0` | Probability of applying bandwidth extension augmentation. |
+| `p_clipping` | `0.0` | Probability of applying waveform clipping distortion. |
+| `p_zeroing` | `0.0` | Probability of randomly zeroing short segments of the signal. |
+| `p_air_absorption` | `0.0` | Probability of simulating air absorption high-frequency rolloff. |
+| `p_interfer_sp` | `0.0` | Probability of adding an interfering speech signal as an additional noise source. |
+
+Example `[distortion]` section:
+
+```ini
+[distortion]
+p_reverb = 0.2
+p_bandwidth_ext = 0.0
+p_clipping = 0.0
+p_zeroing = 0.0
+p_air_absorption = 0.0
+p_interfer_sp = 0.0
+```

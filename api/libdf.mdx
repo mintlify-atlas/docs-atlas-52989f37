@@ -1,0 +1,189 @@
+---
+title: "libdf Python module — ERB and normalization functions"
+description: "libdf exposes low-level ERB filterbank transforms, EMA normalization, and unit normalization from the Rust libDF library, used internally by enhance()."
+---
+
+`libdf` is the Python binding to the Rust `libDF` library. It exposes the low-level signal processing functions that sit beneath the `enhance()` and `init_df()` API: ERB filterbank transforms, exponential moving-average normalization, and unit normalization of complex spectra. These functions are called internally by `df_features()` inside `enhance.py` on every inference pass, but you can also use them directly to build custom feature extraction or real-time streaming pipelines.
+
+## Functions
+
+### `erb(input, erb_fb, db=True)`
+
+Applies an ERB filterbank to a complex spectrum and optionally converts the output to decibel scale.
+
+#### Parameters
+
+<ParamField path="input" type="ndarray" required>
+  Complex spectrum of shape `[B, C, T, F]`, where `B` is batch size, `C` is channels, `T` is the number of STFT frames, and `F` is the number of FFT bins.
+</ParamField>
+
+<ParamField path="erb_fb" type="ndarray | List[int]" required>
+  ERB filterbank widths. Obtain this from `df_state.erb_widths()`. Each element specifies the number of FFT bins collapsed into that ERB band.
+</ParamField>
+
+<ParamField path="db" type="bool" default="True">
+  When `True`, the output is converted to decibel scale. Set to `False` to return linear-scale energy values.
+</ParamField>
+
+#### Returns
+
+<ResponseField name="erb_features" type="ndarray">
+  ERB-domain feature array of shape `[B, C, T, nb_bands]`.
+</ResponseField>
+
+---
+
+### `erb_inv(input, erb_fb)`
+
+Inverts an ERB filterbank transform, mapping ERB-domain features back to the FFT frequency domain.
+
+#### Parameters
+
+<ParamField path="input" type="ndarray" required>
+  ERB features of shape `[B, C, T, nb_bands]`.
+</ParamField>
+
+<ParamField path="erb_fb" type="ndarray | List[int]" required>
+  ERB filterbank widths, as returned by `df_state.erb_widths()`.
+</ParamField>
+
+#### Returns
+
+<ResponseField name="spectrum" type="ndarray">
+  Reconstructed frequency-domain array of shape `[B, C, T, F]`.
+</ResponseField>
+
+---
+
+### `erb_norm(erb, alpha, state=None)`
+
+Normalizes ERB features using an exponential moving average (EMA), making them invariant to global loudness level.
+
+#### Parameters
+
+<ParamField path="erb" type="ndarray" required>
+  ERB feature array to normalize, typically the output of `erb()`.
+</ParamField>
+
+<ParamField path="alpha" type="float" required>
+  Decay factor for the exponential moving average. Values close to 1 produce a slow-moving average (long memory); values close to 0 produce a fast-moving average (short memory).
+</ParamField>
+
+<ParamField path="state" type="ndarray">
+  Previous normalization state array. When provided, the function updates this state in place and uses it as the running average, enabling stateful streaming normalization across frames. Pass `None` to initialize a fresh state.
+</ParamField>
+
+#### Returns
+
+<ResponseField name="normalized_erb" type="ndarray">
+  Normalized ERB feature array with the same shape as `erb`.
+</ResponseField>
+
+---
+
+### `unit_norm(spec, alpha, state=None)`
+
+Normalizes a complex spectrum to unit scale using an exponential moving average over frame energy.
+
+#### Parameters
+
+<ParamField path="spec" type="ndarray" required>
+  Complex spectrum array, typically a slice of the STFT output from `df_state.analysis()`.
+</ParamField>
+
+<ParamField path="alpha" type="float" required>
+  Decay factor for the exponential moving average, with the same interpretation as in `erb_norm()`.
+</ParamField>
+
+<ParamField path="state" type="ndarray">
+  Previous normalization state for streaming use. Pass `None` to start fresh.
+</ParamField>
+
+#### Returns
+
+<ResponseField name="normalized_spec" type="ndarray">
+  Unit-normalized complex spectrum with the same shape as `spec`.
+</ResponseField>
+
+---
+
+### `unit_norm_init(num_freq_bins)`
+
+Creates an initial normalization state array for use with `unit_norm()`. Call this once before beginning a streaming session to obtain a correctly shaped zeroed state.
+
+#### Parameters
+
+<ParamField path="num_freq_bins" type="int" required>
+  Number of frequency bins in the spectrum to be normalized. Typically `fft_size // 2 + 1` or the number of deep filtering bins (`nb_df`).
+</ParamField>
+
+#### Returns
+
+<ResponseField name="state" type="ndarray">
+  Initial normalization state array. Pass this as the `state` argument to `unit_norm()`.
+</ResponseField>
+
+---
+
+## Streaming usage
+
+The `state` parameter in `erb_norm()` and `unit_norm()` enables real-time, frame-by-frame processing. Instead of normalizing each chunk independently (which would cause level discontinuities), you carry the EMA state forward between calls so normalization remains consistent across frames:
+
+```python
+from libdf import DF, erb, erb_norm, unit_norm, unit_norm_init
+import numpy as np
+
+df = DF(sr=48000, fft_size=960, hop_size=480, nb_bands=32)
+erb_fb = df.erb_widths()
+alpha = 0.9  # normalization decay factor
+
+erb_state = None
+spec_state = unit_norm_init(96)  # 96 deep filtering bins
+
+for chunk in audio_stream:
+    spec = df.analysis(chunk)               # [C, T', F]
+    erb_feat = erb(spec, erb_fb, db=True)   # [C, T', nb_bands]
+    erb_feat = erb_norm(erb_feat, alpha, state=erb_state)
+    spec_feat = unit_norm(spec[..., :96], alpha, state=spec_state)
+    # pass erb_feat and spec_feat to the model...
+```
+
+When `state` is `None`, each call initializes a fresh EMA. For batch (non-streaming) inference, passing `None` is fine.
+
+## Real-world usage example
+
+The `df_features()` function in `enhance.py` shows how these functions are composed together during inference:
+
+```python
+from libdf import DF, erb, erb_norm, unit_norm
+import torch
+import warnings
+
+def df_features(audio, df, nb_df, device=None):
+    spec = df.analysis(audio.numpy())           # [C, Tf, F]
+    a = get_norm_alpha(False)
+    erb_fb = df.erb_widths()
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        erb_feat = torch.as_tensor(
+            erb_norm(erb(spec, erb_fb), a)
+        ).unsqueeze(1)                           # [C, 1, Tf, nb_bands]
+
+    spec_feat = as_real(
+        torch.as_tensor(
+            unit_norm(spec[..., :nb_df], a)
+        ).unsqueeze(1)
+    )                                            # [C, 1, Tf, nb_df, 2]
+
+    spec = as_real(torch.as_tensor(spec).unsqueeze(1))
+
+    if device is not None:
+        spec = spec.to(device)
+        erb_feat = erb_feat.to(device)
+        spec_feat = spec_feat.to(device)
+
+    return spec, erb_feat, spec_feat
+```
+
+The three tensors returned — `spec`, `erb_feat`, and `spec_feat` — are passed directly as the three inputs to the DeepFilterNet model forward pass.

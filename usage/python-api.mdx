@@ -1,0 +1,226 @@
+---
+title: "DeepFilterNet Python API usage guide"
+description: "Use init_df() and enhance() to suppress noise in PyTorch audio tensors. Covers model loading, batch processing, GPU inference, and audio file I/O."
+---
+
+The DeepFilterNet Python package exposes two primary public functions — `init_df` and `enhance` — that together cover the full inference workflow: loading a pretrained model and applying it to a noisy audio tensor. Both are exported directly from the top-level `df` package, so a single import line is all that is needed to get started. The package automatically detects available hardware and moves the model to GPU when one is present.
+
+## Basic usage
+
+The minimal pattern loads the default model (`DeepFilterNet3`) and enhances a single audio tensor.
+
+```python
+from df import enhance, init_df
+
+model, df_state, suffix, epoch = init_df()  # loads DeepFilterNet3 by default
+enhanced_audio = enhance(model, df_state, noisy_audio)
+```
+
+The complete end-to-end example from the repository shows how to load an audio file, denoise it, and save the result:
+
+```python
+from df.enhance import enhance, init_df, load_audio, save_audio
+from df.utils import download_file
+
+# Load default model
+model, df_state, _ = init_df()
+
+# Load an audio file (resampled to the model's sample rate automatically)
+audio_path = download_file(
+    "https://github.com/Rikorose/DeepFilterNet/raw/e031053/assets/noisy_snr0.wav",
+    download_dir=".",
+)
+audio, _ = load_audio(audio_path, sr=df_state.sr())
+
+# Denoise the audio
+enhanced = enhance(model, df_state, audio)
+
+# Save for listening
+save_audio("enhanced.wav", enhanced, df_state.sr())
+```
+
+## Loading a model
+
+`init_df` initializes the model configuration, loads a checkpoint, and moves the model to the best available device.
+
+```python
+def init_df(
+    model_base_dir: Optional[str] = None,
+    post_filter: bool = False,
+    log_level: str = "INFO",
+    log_file: Optional[str] = "enhance.log",
+    config_allow_defaults: bool = True,
+    epoch: Union[str, int, None] = "best",
+    default_model: str = "DeepFilterNet3",
+    mask_only: bool = False,
+) -> Tuple[nn.Module, DF, str, int]:
+    ...
+```
+
+**Parameters:**
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `model_base_dir` | `str \| None` | `None` | Path to a model directory, or a pretrained model name. If `None`, loads `DeepFilterNet3`. |
+| `post_filter` | `bool` | `False` | Enable the post-filter for additional noise attenuation in highly noisy sections. |
+| `log_level` | `str` | `"INFO"` | Logging verbosity. One of `debug`, `info`, `error`, `none`. |
+| `log_file` | `str \| None` | `"enhance.log"` | Path for the log file written inside the model directory. Pass `None` to disable. |
+| `epoch` | `str \| int \| None` | `"best"` | Checkpoint to load. One of `best`, `latest`, an integer epoch number, or `none` to skip loading. |
+| `mask_only` | `bool` | `False` | Run in mask-only mode, skipping the deep filtering stage. |
+
+**Returns** a 4-tuple of `(model, df_state, suffix, epoch)`:
+
+- `model` — the loaded `nn.Module`, already moved to GPU if available
+- `df_state` — a `DF` object used for STFT/ISTFT and ERB feature calculation
+- `suffix` — a string based on the model directory name, useful for naming output files
+- `epoch` — the integer epoch number of the loaded checkpoint
+
+Pass a pretrained model name directly to load one of the three official checkpoints:
+
+<CodeGroup>
+
+```python DeepFilterNet
+model, df_state, suffix, epoch = init_df("DeepFilterNet")
+```
+
+```python DeepFilterNet2
+model, df_state, suffix, epoch = init_df("DeepFilterNet2")
+```
+
+```python DeepFilterNet3
+model, df_state, suffix, epoch = init_df("DeepFilterNet3")
+```
+
+</CodeGroup>
+
+<Note>
+When using a pretrained model name, the weights are downloaded automatically to a local cache directory on first use. Subsequent calls load from cache without network access.
+</Note>
+
+## Enhancing audio
+
+The `enhance` function runs the model on a single audio tensor. It is decorated with `@torch.no_grad()`, so gradient tracking is disabled automatically.
+
+```python
+@torch.no_grad()
+def enhance(
+    model: nn.Module,
+    df_state: DF,
+    audio: Tensor,
+    pad: bool = True,
+    atten_lim_db: Optional[float] = None,
+) -> Tensor:
+    ...
+```
+
+**Parameters:**
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `model` | `nn.Module` | — | A DeepFilterNet model returned by `init_df`. |
+| `df_state` | `DF` | — | DF state object returned by `init_df`. |
+| `audio` | `Tensor` | — | Time-domain audio of shape `[C, T]`. The sample rate must match the model. |
+| `pad` | `bool` | `True` | Pad the signal to compensate for the algorithmic delay introduced by the real-time STFT/ISTFT. When `True`, the output has the same shape `[C, T]` as the input. When `False`, the output is slightly shorter. |
+| `atten_lim_db` | `float \| None` | `None` | Optional attenuation limit in dB. A value of `12` suppresses at most 12 dB of noise, mixing remaining noise back into the output. Useful for preserving some background ambience. |
+
+<Note>
+The `audio` tensor must already be at the model's native sample rate. Use `load_audio(path, sr=df_state.sr())` to load and resample in one step.
+</Note>
+
+## Working with audio files
+
+`load_audio` and `save_audio` from `df.enhance` (re-exported from `df.io`) handle file I/O with automatic resampling.
+
+**Loading audio:**
+
+```python
+from df.enhance import load_audio
+
+# Load and resample to the model's sample rate
+audio, meta = load_audio("noisy.wav", sr=df_state.sr())
+# audio: Tensor of shape [C, T]
+# meta.sample_rate: original sample rate of the file
+```
+
+```python
+def load_audio(
+    file: str,
+    sr: Optional[int] = None,
+    verbose: bool = True,
+    **kwargs,
+) -> Tuple[Tensor, AudioMetaData]:
+    ...
+```
+
+Pass `sr=df_state.sr()` to resample automatically if the file's native rate differs from the model's required 48 kHz. The original metadata (including the original sample rate) is returned as `meta`.
+
+**Saving audio:**
+
+```python
+from df.enhance import save_audio
+
+save_audio("enhanced.wav", enhanced, sr=df_state.sr())
+```
+
+```python
+def save_audio(
+    file: str,
+    audio: Union[Tensor, ndarray],
+    sr: int,
+    output_dir: Optional[str] = None,
+    suffix: Optional[str] = None,
+    log: bool = False,
+    dtype=torch.int16,
+):
+    ...
+```
+
+Pass `output_dir` to write the file to a different directory without changing the filename. Pass `suffix` to append a tag (e.g., the model name) before the file extension. The `dtype` parameter controls the output bit depth — `torch.int16` (default) writes standard 16-bit WAV files.
+
+## Batch processing
+
+For processing many files efficiently, use the `AudioDataset` class paired with a PyTorch `DataLoader`. This is the pattern used internally by the CLI:
+
+```python
+from torch.utils.data import DataLoader
+from df.enhance import AudioDataset, enhance, init_df, save_audio
+
+model, df_state, suffix, epoch = init_df()
+df_sr = df_state.sr()
+
+input_files = ["noisy1.wav", "noisy2.wav", "noisy3.wav"]
+ds = AudioDataset(input_files, sr=df_sr)
+loader = DataLoader(ds, num_workers=2, pin_memory=True)
+
+for file, audio, audio_sr in loader:
+    file = file[0]
+    audio = audio.squeeze(0)
+    enhanced = enhance(model, df_state, audio, pad=True)
+    save_audio(file, enhanced.to("cpu"), sr=audio_sr, output_dir="enhanced/", suffix=suffix)
+```
+
+`AudioDataset.__getitem__` returns `(filename, audio_tensor, original_sample_rate)` for each file. Files that do not exist on disk are skipped with a warning.
+
+<Note>
+`pin_memory=True` speeds up CPU-to-GPU tensor transfers. It has no effect when running on CPU only.
+</Note>
+
+## Device selection
+
+`init_df` automatically moves the loaded model to the best available device by calling `get_device()` internally:
+
+```python
+model = model.to(get_device())
+```
+
+`get_device()` returns a CUDA device if one is available, otherwise falls back to CPU. The `enhance` function also passes intermediate tensors to the same device, so no manual `.to(device)` calls are needed when using the standard API.
+
+```python
+from df.modules import get_device
+
+print(get_device())  # e.g., device(type='cuda', index=0) or device(type='cpu')
+```
+
+<Note>
+GPU inference requires a CUDA-enabled PyTorch installation. Install the CUDA build of PyTorch from pytorch.org before installing `deepfilternet`.
+</Note>
